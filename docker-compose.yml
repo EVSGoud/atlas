@@ -1,0 +1,54 @@
+# Cloud-mode stack: Postgres + pgvector, Redis, one-shot migrations, API, worker.
+#   cp .env.example .env   # set ATLAS_SECRET_KEY and ATLAS_ENCRYPTION_KEY
+#   docker compose up --build
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: atlas
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-atlas}
+      POSTGRES_DB: atlas
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U atlas"]
+      interval: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+
+  migrate:
+    build: .
+    command: ["atlas", "migrate"]
+    env_file: .env
+    environment: &cloud
+      ATLAS_MODE: cloud
+      ATLAS_DATABASE_URL: postgresql+asyncpg://atlas:${POSTGRES_PASSWORD:-atlas}@postgres:5432/atlas
+      ATLAS_REDIS_URL: redis://redis:6379/0
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  api:
+    build: .
+    env_file: .env
+    environment: *cloud
+    ports: ["8000:8000"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+
+  worker:
+    build: .
+    command: ["atlas", "worker"]
+    env_file: .env
+    environment: *cloud
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+
+volumes:
+  pgdata:
