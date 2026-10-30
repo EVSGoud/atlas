@@ -1,0 +1,157 @@
+"""Core data models shared across the system."""
+from __future__ import annotations
+
+import hashlib
+import json
+from enum import Enum
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+
+class Risk(str, Enum):
+    READ = "read"
+    WRITE = "write"
+    SEND = "send"
+    DESTRUCTIVE = "destructive"
+    FINANCIAL = "financial"
+
+
+class SagaType(str, Enum):
+    NONE = "none"              # read-only, nothing to undo
+    COMPENSATABLE = "compensatable"
+    PIVOT = "pivot"            # irreversible
+    RETRIABLE = "retriable"    # safe to repeat until success
+
+
+class SagaSpec(BaseModel):
+    type: SagaType = SagaType.NONE
+    backup_tool: str | None = None              # runs before the action; result = before-image
+    backup_args: dict[str, Any] = Field(default_factory=dict)
+    compensate_tool: str | None = None          # undo action
+    compensate_args: dict[str, Any] = Field(default_factory=dict)  # templates: ${output.x}, ${backup.y}, ${args.z}
+
+
+class Binding(BaseModel):
+    """How a tool is executed. Never shown to the model."""
+    kind: Literal["native", "http", "mcp"]
+    # native
+    function: str | None = None
+    # http
+    endpoint: str | None = None
+    method: str = "POST"
+    arg_placement: Literal["body", "query", "path"] = "body"
+    # mcp
+    server_id: str | None = None
+    original_name: str | None = None
+    # common
+    auth_ref: str | None = None                 # e.g. "google-calendar" connection
+    timeout_s: float = 20.0
+    max_retries: int = 2
+    idempotent: bool = False
+    expected_output: dict[str, Any] | None = None   # JSON-schema-ish: {"type": "object", "required": [...]}
+    postconditions: list[str] = Field(default_factory=list)  # e.g. ["nonempty:slots"]
+    saga: SagaSpec = Field(default_factory=SagaSpec)
+
+
+class ToolCard(BaseModel):
+    """What discovery and the model see."""
+    name: str                                   # namespaced: app__tool
+    app: str
+    description: str
+    enriched_description: str = ""
+    example_queries: list[str] = Field(default_factory=list)
+    capabilities: list[str] = Field(default_factory=list)  # e.g. ["find free slots"]
+    tags: list[str] = Field(default_factory=list)
+    input_schema: dict[str, Any] = Field(default_factory=lambda: {"type": "object", "properties": {}})
+    risk: Risk = Risk.READ
+    owner: str = "system"                        # "system" or a user_id
+    enabled: bool = True
+    binding: Binding
+
+    def schema_hash(self) -> str:
+        blob = json.dumps({"d": self.description, "s": self.input_schema}, sort_keys=True)
+        return hashlib.sha256(blob.encode()).hexdigest()[:16]
+
+    def search_text(self) -> str:
+        return " ".join([
+            self.name.replace("__", " ").replace("_", " "), self.app, self.description,
+            self.enriched_description, " ".join(self.example_queries),
+            " ".join(self.capabilities), " ".join(self.tags),
+        ])
+
+    def for_model(self) -> dict[str, Any]:
+        """The only representation the LLM ever receives."""
+        return {
+            "name": self.name,
+            "description": self.enriched_description or self.description,
+            "input_schema": self.input_schema,
+        }
+
+
+class ToolResult(BaseModel):
+    ok: bool
+    data: Any = None
+    error: str | None = None
+    status: int | None = None                   # http-ish status when known
+    untrusted: bool = True
+
+
+# ---------- Planning ----------
+
+class NodeType(str, Enum):
+    TOOL = "tool"
+    JUDGMENT = "judgment"
+    APPROVAL = "approval"
+
+
+class Contingency(BaseModel):
+    on: str                                     # outcome label, e.g. "no_result"
+    args_patch: dict[str, Any] = Field(default_factory=dict)
+    note: str = ""
+
+
+class PlanNode(BaseModel):
+    id: str
+    type: NodeType = NodeType.TOOL
+    capability: str = ""                        # what the planner wants done
+    intent: str = ""
+    tool: str | None = None                     # filled by the binder
+    args: dict[str, Any] = Field(default_factory=dict)
+    deps: list[str] = Field(default_factory=list)
+    foreach: str | None = None                  # "${n4.affected}" fan-out
+    contingencies: list[Contingency] = Field(default_factory=list)
+    show: list[str] = Field(default_factory=list)   # approval: refs to display
+    # set by the reactive handler on patched nodes: run once for this branch only
+    branch: str | None = None
+    item_ctx: dict[str, Any] | None = None
+    rejoin: str | None = None          # patched node whose result stands in for this branch at `rejoin`
+
+
+class Plan(BaseModel):
+    goal: str
+    nodes: list[PlanNode]
+
+    def node(self, node_id: str) -> PlanNode:
+        for n in self.nodes:
+            if n.id == node_id:
+                return n
+        raise KeyError(node_id)
+
+    def descendants(self, node_id: str) -> set[str]:
+        out: set[str] = set()
+        frontier = [node_id]
+        while frontier:
+            cur = frontier.pop()
+            for n in self.nodes:
+                if cur in n.deps and n.id not in out:
+                    out.add(n.id)
+                    frontier.append(n.id)
+        return out
+
+
+class Principal(BaseModel):
+    user_id: str
+    scopes: list[str] = Field(default_factory=list)
+    channel: str = "api"
+    context: Literal["interactive", "scheduled"] = "interactive"
