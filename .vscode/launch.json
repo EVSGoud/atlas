@@ -1,0 +1,9 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    { "name": "Atlas API (local mode)", "type": "debugpy", "request": "launch", "module": "atlas.cli",
+      "args": ["serve", "--port", "8000"], "env": { "PYTHONPATH": "${workspaceFolder}/src;${workspaceFolder}" } },
+    { "name": "Flight-delay demo", "type": "debugpy", "request": "launch",
+      "program": "${workspaceFolder}/examples/flight_delay/run.py", "console": "integratedTerminal" }
+  ]
+}
