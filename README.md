@@ -22,7 +22,7 @@ Apache-2.0. Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for how it works
 Needs Python 3.11+. For a fully local setup, also install [Ollama](https://ollama.com/download).
 
 ```bash
-git clone <this repo> atlas && cd atlas
+git clone https://github.com/EVSGoud/atlas.git && cd atlas
 python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -e "backend[library]"                       # without [library]: everything except file search
 cd backend && atlas serve --open
