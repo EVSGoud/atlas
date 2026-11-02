@@ -1,11 +1,25 @@
 // Chat: send a request, then follow its run (plan, steps, approvals, questions, app sign-ins, undo).
-import { $, api, button, esc, store, toast } from "../core.js";
+import { $, api, button, esc, store, stream, toast } from "../core.js";
+import { icon } from "../icons.js";
+import { appName, appTile, toolLabel } from "../ui.js";
 
 const FINAL = new Set(["done", "failed", "cancelled", "out_of_scope", "refused", "waiting"]);
 export const STATUS = { done: "good", waiting: "warn", failed: "bad", cancelled: "muted", out_of_scope: "info", refused: "bad" };
+export const LABEL = { done: "Done", waiting: "Needs you", failed: "Failed", cancelled: "Cancelled", out_of_scope: "Can't do that",
+                       refused: "Refused", running: "Running", planning: "Planning", queued: "Queued" };
 const conversation = store.get("atlas.session") || `web-${Math.random().toString(36).slice(2, 10)}`;
 store.set("atlas.session", conversation);
 const runCards = new Map();
+const SUGGESTIONS = ["Find my lease and tell me the deposit", "Find the photo from the beach",
+                     "Make a folder called Receipts in Documents", "How much space is left on this computer?"];
+
+$("chat-send").innerHTML = icon("send");
+for (const text of SUGGESTIONS) {
+  $("chat-suggestions").append(button(text, "chip", async () => { $("chat-input").value = text; $("chat-form").requestSubmit(); }));
+}
+const grow = () => { const t = $("chat-input"); t.style.height = "auto"; t.style.height = `${Math.min(t.scrollHeight, 200)}px`; };
+$("chat-input").addEventListener("input", grow);
+const started = () => { $("chat-empty").hidden = $("thread").children.length > 0; };
 
 export async function load() {
   try {
@@ -21,10 +35,12 @@ $("chat-form").addEventListener("submit", async (e) => {
   const text = $("chat-input").value.trim();
   if (!text) return;
   $("chat-input").value = "";
+  grow();
   const bubble = document.createElement("div");
   bubble.className = "msg-user";
   bubble.textContent = text;
   $("thread").append(bubble);
+  started();
   try {
     const run = await api("/v1/chat", { method: "POST", body: { session_id: conversation, message: text } });
     showRun(run.run_id, run);
@@ -41,6 +57,7 @@ export function showRun(runId, initial) {
     card.className = "run";
     runCards.set(runId, card);
     $("thread").append(card);
+    started();
   }
   if (initial) paintRun(card, initial, []);
   poll(runId, card);
@@ -64,8 +81,12 @@ async function poll(runId, card) {
 function paintRun(card, run, trace) {
   const steps = (run.plan || []).map((n) => {
     const state = n.state || "pending";
-    const label = n.type === "approval" ? "Ask you to approve" : n.type === "judgment" ? "Think it through" : (n.tool || "").replace("__", " · ");
-    return `<li class="${esc(state)}"><span class="dot"></span><span>${esc(label)}</span><span class="pill ${state === "done" ? "good" : "muted"}">${esc(state)}</span></li>`;
+    const app = (n.tool || "").split("__")[0];
+    const what = n.type === "approval" ? "Ask you to approve" : n.type === "judgment" ? "Think it through"
+      : `${esc(toolLabel(n.tool))}<span class="step-app">${esc(appName(app))}</span>`;
+    const lead = n.type === "tool" ? appTile(app, "sm") : `<span class="tile sm builtin">${icon(n.type === "approval" ? "shield" : "spark")}</span>`;
+    const mark = state === "done" ? icon("check") : state === "failed" || state === "skipped" ? icon("x") : "";
+    return `<li class="${esc(state)}">${lead}<span>${n.type === "tool" ? what : esc(what)}</span><span class="state" title="${esc(state)}">${mark}</span></li>`;
   }).join("");
   const discovery = run.discovery && run.discovery.added && run.discovery.added.length
     ? `<p class="muted small">Looked beyond the usual tools and found: ${esc(run.discovery.added.join(", "))}</p>` : "";
@@ -74,7 +95,7 @@ function paintRun(card, run, trace) {
   const events = (trace || []).slice(-40).map((e) => `<li>${esc(e.event)} ${esc(e.tool || e.node || "")}</li>`).join("");
   card.innerHTML = `
     <div class="run-head"><b>${esc(run.goal || run.request || "")}</b>
-      <span class="pill ${STATUS[run.status] || "info"}">${esc(run.status.replaceAll("_", " "))}</span></div>
+      <span class="pill ${STATUS[run.status] || "info"}">${esc(LABEL[run.status] || run.status.replaceAll("_", " "))}</span></div>
     ${steps ? `<ul class="steps">${steps}</ul>` : ""}
     ${discovery}
     <div class="pending-slot"></div>

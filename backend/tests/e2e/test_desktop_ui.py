@@ -92,8 +92,17 @@ def test_desktop_app_end_to_end(server, page):
         page.click(f"a[data-view={v}]")
         page.wait_for_selector(f"#view-{v}:not([hidden])")
         only(page, v)
+    assert page.locator("#chat-suggestions .chip").count() >= 3 and page.is_visible("#chat-empty")
+    page.click("a[data-view=runs]")
+    assert "becomes a run" in page.inner_text("#view-runs .lede")
     page.click("a[data-view=tools]")
     page.wait_for_selector("#tools-count:has-text('tools')")
+    page.wait_for_selector(".app-card[data-app=laptop]")              # built-in apps, with their icons
+    page.click(".app-card[data-app=laptop]")
+    page.wait_for_selector("#tools-app:not([hidden]) .tool-row")
+    assert "This computer" in page.inner_text("#tools-app h3")
+    logos = page.eval_on_selector_all("img.tile", "imgs => imgs.map(i => i.complete && i.naturalWidth > 0)")
+    assert all(logos)                                                # any brand logos served (type, CSP) and drawn
 
     page.click("a[data-view=library]")                              # without the library extra it explains why
     page.wait_for_selector("#lib-job .pill")

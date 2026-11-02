@@ -1,5 +1,6 @@
 // Library: the folders Atlas indexes on this computer, the background indexing job, and its preferences.
 import { $, api, button, esc, stream, toast, when } from "../core.js";
+import { icon } from "../icons.js";
 import { LARGE, browse, checkedKinds, describeEstimate, kindBoxes } from "../folders.js";
 
 const ACTIVE = new Set(["loading", "planning", "indexing", "waiting_for_power"]);
@@ -54,14 +55,21 @@ function paintJob(o) {
     : j.finished_at ? `Last scan: ${(j.added + j.updated).toLocaleString()} indexed, ${j.unchanged.toLocaleString()} unchanged`
       + (j.removed ? `, ${j.removed} removed` : "") + failed
     : o.folders.length ? "Waiting for the first scan." : "Add a folder below to start.";
-  $("lib-job").innerHTML = `<div class="view-head"><h3>Indexing</h3><span class="pill ${tone}">${esc(label)}</span></div>
-    <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span></span></div>
+  const busy = ACTIVE.has(j.state) || j.state === "paused";
+  const indexed = o.folders.reduce((n, f) => n + (f.indexed || 0), 0);
+  $("lib-job").innerHTML = `<div class="view-head"><h3>Status</h3><span class="pill ${tone}">${esc(label)}</span></div>
+    ${busy ? `<div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span></span></div>` : ""}
+    ${o.folders.length ? `<div class="stats"><div class="stat"><b>${o.folders.length}</b><span>folder${o.folders.length === 1 ? "" : "s"}</span></div>
+      <div class="stat"><b>${indexed.toLocaleString()}</b><span>files searchable</span></div>
+      <div class="stat"><b>${j.failed || 0}</b><span>couldn't be read</span></div>
+      <div class="stat"><b>${o.device ? esc(o.device.toUpperCase()) : "—"}</b><span>runs on</span></div></div>` : ""}
     <p class="small">${esc(counts)}${eta ? ` · ${esc(eta)}` : ""}</p>
     ${j.current ? `<p class="muted small mono ellipsis">Now: ${esc(j.current)}</p>` : ""}
     ${j.error ? `<p class="error small">${esc(j.error)}</p>` : ""}
-    <p class="muted small">Last full scan: ${esc(when(o.last_scan_at))}${o.device ? ` · running on ${esc(o.device.toUpperCase())}` : ""}</p>
+    <p class="muted small">Last full scan: ${esc(when(o.last_scan_at))}</p>
     <div class="row" id="lib-controls"></div>`;
-  $("lib-job").querySelector(".bar span").style.width = `${pct}%`;      // CSSOM, not a style attribute: the CSP allows it
+  const fill = $("lib-job").querySelector(".bar span");
+  if (fill) fill.style.width = `${pct}%`;                  // CSSOM, not a style attribute: the CSP allows it
   const c = $("lib-controls");
   if (!o.available) return;
   const act = (a, msg) => button(msg, a === "cancel" ? "danger small" : a === "scan" ? "small" : "ghost small", async () => {
@@ -74,14 +82,15 @@ function paintJob(o) {
 
 function paintFolders(o) {
   const list = $("lib-folders");
-  list.innerHTML = o.folders.length ? "" : `<p class="muted small">No folders yet.</p>`;
+  list.innerHTML = o.folders.length ? "" : `<p class="muted small">No folders yet. Add one below.</p>`;
+  if (!o.folders.length) $("lib-add-wrap").open = true;
   for (const f of o.folders) {
     const item = document.createElement("div");
     item.className = "item folder";
     const rules = [f.kinds.length === 4 ? "all kinds" : f.kinds.join(", "), f.exclude.length ? `skips ${f.exclude.join(", ")}` : "",
                    f.max_files ? `newest ${f.max_files.toLocaleString()} files` : "", f.max_file_mb ? `files up to ${f.max_file_mb} MB` : ""].filter(Boolean);
-    item.innerHTML = `<div class="meta"><b class="mono">${esc(f.path)}</b>
-      <span class="muted small">${esc(rules.join(" · "))}${f.indexed != null ? ` · ${f.indexed.toLocaleString()} indexed` : ""}</span></div>`;
+    item.innerHTML = `<div class="lead"><span class="tile md builtin">${icon("folder")}</span><div class="meta"><b>${esc(f.path)}</b>
+      <span class="muted small">${esc(rules.join(" · "))}${f.indexed != null ? ` · ${f.indexed.toLocaleString()} indexed` : ""}</span></div></div>`;
     const actions = document.createElement("div");
     actions.className = "row";
     actions.append(button("Edit", "ghost small", async () => editFolder(item, f)),

@@ -2,6 +2,7 @@
 // or served by `atlas serve` at /app in local mode. config.js sets the API address ("" = same origin).
 import { $, session, signOut } from "./core.js";
 import { bootAuth, showAuth, watchIdle } from "./auth.js";
+import { icon } from "./icons.js";
 import * as account from "./views/account.js";
 import * as chat from "./views/chat.js";
 import * as library from "./views/library.js";
@@ -12,6 +13,7 @@ import * as tools from "./views/tools.js";
 import * as vault from "./views/vault.js";
 
 const VIEWS = { chat, runs, tools, library, vault, models, account, setup };
+document.querySelectorAll(".nav a[data-icon]").forEach((a) => a.insertAdjacentHTML("afterbegin", icon(a.dataset.icon)));
 let current = null;
 
 function route() {
@@ -28,7 +30,7 @@ window.addEventListener("hashchange", () => { if (!$("shell").hidden) route(); }
 async function showShell() {
   const desk = session.info.single_user;
   $("auth").hidden = true; $("shell").hidden = false;
-  $("signout").textContent = desk ? "Lock" : "Sign out";
+  $("signout").innerHTML = desk ? `${icon("lock")} Lock` : "Sign out";
   $("signout").hidden = desk && !session.info.app_lock;          // nothing to lock without a passphrase
   if (desk && session.info.app_lock) watchIdle(() => signOut("Locked after a while unused."));
   const status = await setup.fetchStatus();

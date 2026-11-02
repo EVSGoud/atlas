@@ -11,3 +11,10 @@ It includes or is derived from the following third-party material:
 
 - IBM Plex fonts (https://github.com/IBM/plex), Copyright 2018 IBM Corp.,
   SIL Open Font License 1.1 (see frontend/public/fonts/OFL.txt).
+
+- Lucide icons (https://lucide.dev), Copyright (c) Lucide Icons and Contributors, ISC License.
+  Generated into frontend/public/js/icons.js by frontend/tools/build_icons.py.
+
+- Simple Icons (https://simpleicons.org), CC0 1.0. Brand logos in frontend/public/icons/apps identify
+  the app each tool belongs to; the brands and logos remain trademarks of their owners, and their use
+  doesn't imply endorsement.

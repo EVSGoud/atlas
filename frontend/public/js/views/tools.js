@@ -1,28 +1,71 @@
-// Tools: what Atlas can use, and a search by what you want to do.
+// Tools: the apps Atlas can use (pick one to see its tools), and a search by what you want to do.
 import { $, api, esc, toast } from "../core.js";
+import { icon } from "../icons.js";
+import { appName, appTile, riskPill, toolLabel } from "../ui.js";
 
-let allTools = null;
+let allTools = null, byApp = new Map(), openApp = null;
 
-function cards(tools) {
-  return tools.map((t) => `<div class="card"><div class="row"><b>${esc(t.name)}</b>
-    <span class="pill ${t.risk === "read" ? "good" : t.risk === "write" ? "info" : "warn"}">${esc(t.risk)}</span></div>
-    <span class="small">${esc(t.description)}</span>
-    <span class="muted small">${esc(t.source)} · ${esc((t.capabilities || []).join(", "))}</span></div>`).join("");
+$("tools-search-icon").innerHTML = icon("search");
+
+function row(t, withApp) {
+  return `<div class="tool-row">${appTile(t.app, withApp ? "md" : "sm")}
+    <div class="meta"><b>${esc(toolLabel(t.name))}</b>${withApp ? `<span class="muted small">${esc(appName(t.app))}</span>` : ""}
+      <span class="small muted">${esc(t.description)}</span></div>${riskPill(t.risk)}</div>`;
 }
 
 export async function load() {
   if (!allTools) {
-    try { allTools = await api("/v1/tools"); } catch (e) { $("tools-list").innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
+    try { allTools = await api("/v1/tools"); } catch (e) { $("tools-apps").innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
+    byApp = new Map();
+    for (const t of allTools) (byApp.get(t.app) || byApp.set(t.app, []).get(t.app)).push(t);
   }
-  const apps = new Set(allTools.map((t) => t.app));
-  $("tools-count").textContent = `${allTools.length} tools across ${apps.size} apps`;
-  if (!$("tools-q").value) $("tools-list").innerHTML = cards(allTools.slice(0, 60));
+  $("tools-count").textContent = `${allTools.length.toLocaleString()} tools across ${byApp.size} apps`;
+  paintApps();
 }
 
-$("tools-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const q = $("tools-q").value.trim();
-  if (!q) { load(); return; }
-  try { $("tools-list").innerHTML = cards(await api(`/v1/tools/search?q=${encodeURIComponent(q)}&k=20`)); }
-  catch (err) { toast(err.message); }
+function paintApps() {
+  // built-in apps first (they work without any sign-in), then the rest by name
+  const apps = [...byApp.keys()].sort((a, b) => (byApp.get(b)[0].source === "native") - (byApp.get(a)[0].source === "native")
+    || appName(a).localeCompare(appName(b)));
+  $("tools-apps").innerHTML = apps.map((app) => {
+    const n = byApp.get(app).length;
+    return `<button type="button" class="app-card${app === openApp ? " active" : ""}" data-app="${esc(app)}">${appTile(app, "lg")}
+      <span class="meta"><b>${esc(appName(app))}</b><span class="muted small">${n} tool${n === 1 ? "" : "s"}</span></span></button>`;
+  }).join("");
+}
+
+function showApp(app) {
+  const box = $("tools-app");
+  if (openApp === app || !app) { openApp = null; box.hidden = true; paintApps(); return; }
+  openApp = app;
+  const tools = byApp.get(app);
+  box.innerHTML = `<div class="view-head"><div class="lead">${appTile(app, "lg")}<div class="meta"><h3>${esc(appName(app))}</h3>
+      <span class="muted small">${tools.length} tool${tools.length === 1 ? "" : "s"}${tools[0].source === "native" ? " · built in, works offline" : ""}</span></div></div>
+      <button type="button" class="ghost small" data-close>Close</button></div>
+    <div>${tools.map((t) => row(t, false)).join("")}</div>`;
+  box.hidden = false;
+  paintApps();
+  // put the list right after the clicked app's row in the grid would reflow; show it above the grid instead
+  $("tools-apps").before(box);
+  box.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+
+$("tools-apps").addEventListener("click", (e) => {
+  const card = e.target.closest(".app-card");
+  if (card) showApp(card.dataset.app);
 });
+$("tools-app").addEventListener("click", (e) => { if (e.target.closest("[data-close]")) showApp(null); });
+
+let timer = null;
+async function search() {
+  const q = $("tools-q").value.trim(), out = $("tools-results");
+  if (!q) { out.hidden = true; $("tools-apps").hidden = false; return; }
+  try {
+    const hits = await api(`/v1/tools/search?q=${encodeURIComponent(q)}&k=12`);
+    out.innerHTML = hits.length ? `<div class="panel">${hits.map((t) => row(t, true)).join("")}</div>` : `<p class="muted">Nothing matches that.</p>`;
+    out.hidden = false;
+    $("tools-apps").hidden = true; $("tools-app").hidden = true; openApp = null;
+  } catch (err) { toast(err.message); }
+}
+$("tools-form").addEventListener("submit", (e) => { e.preventDefault(); clearTimeout(timer); search(); });
+$("tools-q").addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(search, 300); });
