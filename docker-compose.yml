@@ -1,6 +1,19 @@
-# Cloud-mode stack: Postgres + pgvector, Redis, one-shot migrations, API, worker.
-#   cp .env.example .env   # set ATLAS_SECRET_KEY and ATLAS_ENCRYPTION_KEY
-#   docker compose up --build
+# The cloud deployment, run locally. Two deployables, built from their own folders:
+#   web      (frontend/) -> nginx serving the web app; forwards /v1 to the API.   http://localhost:3000
+#   api      (backend/)  -> the HTTP API.  http://localhost:8080/docs (direct access, for tools and the CLI)
+#   worker   (backend/)  -> background runs and email delivery; same image as api, scaled separately
+#   migrate  (backend/)  -> one-shot `atlas migrate`, the release step
+# and the managed services they use in production, as the same software:
+#   postgres -> managed Postgres 16 with pgvector (RDS, Cloud SQL, Neon, Supabase…)
+#   redis    -> managed Redis 7 (ElastiCache, Memorystore, Upstash…): job queue + shared rate limits
+#   mailpit  -> your SMTP provider (SES, Postmark, SendGrid…). Inbox at http://localhost:8025
+#
+#   python deploy/make_env.py            # once: deploy/cloud.env with fresh secrets
+#   docker compose up -d --build --wait
+#   docker compose -f docker-compose.yml -f deploy/compose.llm.yml up -d --build --wait   # + a self-hosted model
+#   docker compose up -d postgres redis mailpit   # only the backing services, to run Atlas from the venv
+#
+# Ports are bound to 127.0.0.1 so nothing is reachable from the network.
 services:
   postgres:
     image: pgvector/pgvector:pg16
@@ -8,47 +21,89 @@ services:
       POSTGRES_USER: atlas
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-atlas}
       POSTGRES_DB: atlas
-    volumes: [pgdata:/var/lib/postgresql/data]
+    ports: ["127.0.0.1:5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/postgres-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U atlas"]
-      interval: 5s
-      retries: 20
+      test: ["CMD-SHELL", "pg_isready -U atlas -d atlas"]
+      interval: 3s
+      retries: 30
 
   redis:
     image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["127.0.0.1:6379:6379"]
+    volumes: [redisdata:/data]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      retries: 20
+      interval: 3s
+      retries: 30
+
+  mailpit:
+    image: axllent/mailpit:v1.27
+    ports: ["127.0.0.1:1025:1025", "127.0.0.1:8025:8025"]
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 3s
+      retries: 30
 
   migrate:
-    build: .
+    build: ./backend
+    image: atlas-backend:local
     command: ["atlas", "migrate"]
-    env_file: .env
+    env_file: deploy/cloud.env
     environment: &cloud
       ATLAS_MODE: cloud
       ATLAS_DATABASE_URL: postgresql+asyncpg://atlas:${POSTGRES_PASSWORD:-atlas}@postgres:5432/atlas
       ATLAS_REDIS_URL: redis://redis:6379/0
+      ATLAS_SMTP_HOST: mailpit
+      ATLAS_SMTP_PORT: "1025"
+      ATLAS_PUBLIC_BASE_URL: http://localhost:${ATLAS_WEB_PORT:-3000}   # browsers reach the API through the web app
+      ATLAS_WEB_URL: http://localhost:${ATLAS_WEB_PORT:-3000}/           # links in emails
+      ATLAS_FORWARDED_ALLOW_IPS: "*"   # trust X-Forwarded-For from the proxy; in production the API is reachable only through it
     depends_on:
       postgres: {condition: service_healthy}
 
   api:
-    build: .
-    env_file: .env
+    build: ./backend
+    image: atlas-backend:local
+    env_file: deploy/cloud.env
     environment: *cloud
-    ports: ["8000:8000"]
+    ports: ["127.0.0.1:${ATLAS_PORT:-8080}:8000"]
+    healthcheck:                   # readiness: database and Redis answer
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz')"]
+      interval: 10s
+      retries: 6
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
+      mailpit: {condition: service_healthy}
+
+  web:
+    build: ./frontend
+    image: atlas-web:local
+    environment:
+      ATLAS_API_UPSTREAM: http://api:8000
+      ATLAS_API_URL: ""                # same origin: the browser calls /v1 on this server
+    ports: ["127.0.0.1:${ATLAS_WEB_PORT:-3000}:8080"]
+    depends_on:
+      api: {condition: service_healthy}
 
   worker:
-    build: .
+    build: ./backend
+    image: atlas-backend:local
     command: ["atlas", "worker"]
-    env_file: .env
+    env_file: deploy/cloud.env
     environment: *cloud
+    healthcheck:                   # arq writes a heartbeat to Redis; this reads it
+      test: ["CMD", "arq", "--check", "atlas.workers.arq_worker.WorkerSettings"]
+      interval: 30s
+      retries: 3
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
 
 volumes:
   pgdata:
+  redisdata:

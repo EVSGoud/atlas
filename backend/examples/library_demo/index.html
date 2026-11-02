@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atlas Library Demo</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --ink: #1b1f24; --muted: #5d6673; --line: #e3e6ea;
+    --accent: #2f6fde; --hl: #ffe27a;
+    --text: #2f6fde; --keyword: #b4570f; --image: #1f8a5b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #111418; --card: #1a1f25; --ink: #e7eaee; --muted: #9aa4b1; --line: #2a313a;
+            --accent: #6ea0ff; --hl: #6b5a12; --text: #6ea0ff; --keyword: #f0a45c; --image: #4cc48d; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { padding: 28px 16px 8px; max-width: 1180px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 22px; }
+  .sub { color: var(--muted); margin: 0; }
+  main { max-width: 1180px; margin: 0 auto; padding: 0 16px 60px; }
+  form { display: flex; gap: 8px; margin: 18px 0 10px; }
+  input[type=search] { flex: 1; min-width: 0; padding: 12px 14px; font-size: 16px; border-radius: 10px;
+                       border: 1px solid var(--line); background: var(--card); color: var(--ink); }
+  button { padding: 0 18px; border: 0; border-radius: 10px; background: var(--accent); color: #fff;
+           font-size: 15px; cursor: pointer; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 18px; }
+  .chip { border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 999px;
+          padding: 4px 12px; font-size: 13px; cursor: pointer; }
+  .meta { color: var(--muted); font-size: 13px; margin-bottom: 12px; min-height: 20px; }
+  .results { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
+          display: flex; flex-direction: column; }
+  .thumb { height: 230px; background: var(--bg); display: flex; align-items: center; justify-content: center;
+           overflow: hidden; border-bottom: 1px solid var(--line); }
+  .thumb img { max-width: 100%; max-height: 100%; object-fit: contain; cursor: zoom-in; }
+  .thumb video { width: 100%; height: 100%; background: #000; }
+  audio { width: 100%; }
+  .thumb .doc { padding: 16px; font-size: 13px; color: var(--muted); white-space: pre-wrap; overflow: hidden;
+                height: 100%; width: 100%; }
+  .body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 8px; }
+  .name { font-weight: 600; word-break: break-all; }
+  .name small { font-weight: 400; color: var(--muted); }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .badge { font-size: 12px; border-radius: 6px; padding: 1px 8px; border: 1px solid var(--line); color: var(--muted); }
+  .via { font-size: 12px; border-radius: 6px; padding: 1px 8px; color: #fff; }
+  .via.text { background: var(--text); } .via.keyword { background: var(--keyword); } .via.image { background: var(--image); }
+  .snippet { font-size: 13px; color: var(--muted); white-space: pre-wrap; max-height: 9.5em; overflow: hidden;
+             border-left: 3px solid var(--line); padding-left: 10px; }
+  mark { background: var(--hl); color: inherit; border-radius: 3px; padding: 0 1px; }
+  a { color: var(--accent); }
+  details { margin-top: 34px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; }
+  summary { cursor: pointer; font-weight: 600; }
+  .tablewrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; margin-top: 12px; }
+  th, td { text-align: left; padding: 7px 8px; border-top: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  .legend { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+  dialog { border: 0; border-radius: 12px; padding: 0; max-width: 94vw; max-height: 94vh; background: var(--card); }
+  dialog img { display: block; max-width: 94vw; max-height: 90vh; }
+  dialog::backdrop { background: rgba(0,0,0,.6); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Atlas library: local multimodal search</h1>
+  <p class="sub" id="stats">Loading index…</p>
+</header>
+<main>
+  <form id="f">
+    <input type="search" id="q" placeholder="Describe what you remember… e.g. “dog on the beach”, “wifi password”, “security deposit”" autofocus>
+    <button>Search</button>
+  </form>
+  <div class="chips" id="chips"></div>
+  <div class="meta" id="meta"></div>
+  <div class="results" id="results"></div>
+
+  <details id="routing">
+    <summary>How each file was routed and processed (the “mailroom”)</summary>
+    <p class="legend">Every image gets an image-space vector. The router (metadata → zero-shot labels → text-area detector) decides which extras run. Labels are the image model's own votes.</p>
+    <div class="tablewrap"><table id="files"></table></div>
+  </details>
+</main>
+<dialog id="zoom"><img alt=""></dialog>
+
+<script>
+const EXAMPLES = ["dog running on the beach", "wifi password", "how much is the security deposit",
+  "receipt from the cafe", "UPI 4471", "birthday cake with candles", "red car", "food on a plate",
+  "snowy mountains", "night city lights", "a presentation in a meeting room", "monthly spending chart",
+  "table comparing OCR models", "Kannada voice app", "call landlord"];
+const SPACE_NAME = { text: "text space", keyword: "keywords", image: "image space" };
+const STOP = new Set(["the", "and", "for", "how", "much", "what", "where", "when", "which", "with", "from", "that",
+  "this", "are", "was", "has", "have", "you", "your", "our", "about", "all", "any", "can", "did"]);
+const terms = (q) => q.toLowerCase().split(/\s+/).filter((t) => t.length > 2 && !STOP.has(t));
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+function mark(text, q) {
+  const ts = terms(q).map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  let out = esc(text);
+  if (ts.length) out = out.replace(new RegExp(`(${ts.join("|")})`, "gi"), "<mark>$1</mark>");
+  return out;
+}
+
+function snippet(atom, q) {
+  let t = (atom.text || "").split(" › ").slice(1).join(" › ") || atom.text || "";
+  const i = terms(q).map((x) => t.toLowerCase().indexOf(x)).filter((x) => x >= 0).sort((a, b) => a - b)[0];
+  if (i > 160) t = "…" + t.slice(i - 120);
+  return t.slice(0, 520);
+}
+
+function clock(s) { s = Math.floor(s || 0); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }
+
+function card(r, q) {
+  const best = r.best, loc = best.locator || {};
+  const noImage = /\.(md|markdown|txt|rst|log|csv|docx|xlsx|pptx|mp3|wav|m4a|flac|ogg|opus|aac|wma)$/i.test(r.path);
+  const at = loc.start ?? loc.t;                                   // seconds into audio/video
+  let previewAtom = ["caption", "tags", "photo", "transcript"].includes(best.kind) && r.visual ? r.visual : best;
+  if (noImage && !r.visual) previewAtom = null;
+  const showImage = previewAtom && (r.kind === "pdf" || r.kind === "image" || ["figure", "frame"].includes(previewAtom.kind));
+  let thumb = showImage
+    ? `<img loading="lazy" src="/preview/${previewAtom.id}?q=${encodeURIComponent(q)}" alt="preview of ${esc(r.label)}">`
+    : `<div class="doc">${mark(snippet(best, q), q)}</div>`;
+  if (r.kind === "video") {
+    const t = at ?? (r.visual?.locator?.t || 0);
+    thumb = `<video controls preload="metadata" src="/file/${r.file_id}#t=${t}" poster="${r.visual ? `/preview/${r.visual.id}` : ""}"></video>`;
+  } else if (r.kind === "audio") {
+    thumb = `<div class="doc">${mark(snippet(best, q), q)}</div>`;
+  }
+  const via = Object.entries(r.via).map(([s, h]) =>
+    `<span class="via ${s}" title="rank ${h.rank} in ${SPACE_NAME[s]}, score ${h.score}">${SPACE_NAME[s]} #${h.rank}</span>`).join("");
+  const where = best.page ? (r.kind === "pptx" ? `slide ${best.page}` : `page ${best.page}`)
+              : at != null ? `at ${clock(at)}` : loc.sheet ? `sheet ${loc.sheet}, rows ${loc.rows.join("–")}` : "";
+  const kind = { chunk: "text", table: "table", ocr: "text read by OCR", photo: "photo", figure: "figure",
+                 tags: "tags", caption: "caption", transcript: "speech", frame: "video frame" }[best.kind];
+  const player = r.kind === "audio" ? `<audio controls preload="none" src="/file/${r.file_id}#t=${at || 0}"></audio>` : "";
+  const parts = r.label.split("/");
+  return `<article class="card">
+    <div class="thumb">${thumb}</div>
+    <div class="body">
+      <div class="name">${esc(parts.pop())} <small>${esc(parts.join("/"))}</small></div>
+      <div class="row"><span class="badge">${esc(r.route?.class || r.kind)}</span>
+        <span class="badge">best match: ${kind}${where ? " · " + where : ""}</span>
+        ${r.matched_parts > 1 ? `<span class="badge">${r.matched_parts} parts matched</span>` : ""}</div>
+      <div class="row">${via}${r.rerank != null ? `<span class="badge" title="cross-encoder relevance">rerank ${(r.rerank * 100).toFixed(0)}%</span>` : ""}</div>
+      ${player}
+      ${best.text ? `<div class="snippet">${mark(snippet(best, q), q)}</div>` : ""}
+      <div><a href="/file/${r.file_id}" target="_blank" rel="noopener">Open original</a></div>
+    </div></article>`;
+}
+
+async function search(q) {
+  q = q.trim(); if (!q) return;
+  $("q").value = q; $("meta").textContent = "Searching…";
+  const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`).then((r) => r.json());
+  const l = res.lists || {};
+  $("meta").textContent = res.results.length
+    ? `${res.results.length} files · ${res.ms} ms · candidates: ${l.text} text, ${l.image} image, ${l.keyword} keyword → rank fusion → cross-encoder rerank`
+    : "No matches.";
+  $("results").innerHTML = res.results.map((r) => card(r, q)).join("");
+  try { history.replaceState(null, "", `?q=${encodeURIComponent(q)}`); } catch (e) {}
+}
+
+async function loadFiles() {
+  const d = await fetch("/api/files").then((r) => r.json()), s = d.stats;
+  $("stats").textContent = `${s.files} files · ${s.atoms} atoms · ${s.text_vectors} text vectors · ${s.image_vectors} image vectors · ` +
+    `${s.fts_rows} keyword rows · ${s.db_mb} MB SQLite · ${s.device}` + (s.failed ? ` · ${s.failed} failed` : "") +
+    (d.changes.length ? ` · last change: ${d.changes[d.changes.length - 1]}` : "");
+  const rows = d.files.map((f) => {
+    const r = f.route || {};
+    const labels = r.labels ? Object.entries(r.labels).slice(0, 3).map(([k, v]) => `${k} ${(v * 100).toFixed(0)}%`).join(", ") : "";
+    return `<tr><td>${esc(f.label)}</td><td><b>${esc(f.status === "failed" ? "FAILED" : (r.class || f.kind))}</b></td>
+      <td>${esc((r.signals || []).join("; "))}</td><td>${esc(labels)}</td>
+      <td>${esc(f.status === "failed" ? f.error : f.notes.join("; "))}</td><td>${f.seconds}s</td></tr>`;
+  }).join("");
+  $("files").innerHTML = `<tr><th>File</th><th>Routed as</th><th>Signals ① ③</th><th>Zero-shot labels ②</th><th>What ran</th><th>Time</th></tr>${rows}`;
+}
+setInterval(loadFiles, 5000);                      // the watcher may have indexed something new
+
+$("chips").innerHTML = EXAMPLES.map((e) => `<button class="chip" type="button">${esc(e)}</button>`).join("");
+$("chips").addEventListener("click", (e) => { if (e.target.matches(".chip")) search(e.target.textContent); });
+$("f").addEventListener("submit", (e) => { e.preventDefault(); search($("q").value); });
+$("results").addEventListener("click", (e) => {
+  if (e.target.matches(".thumb img")) { $("zoom").querySelector("img").src = e.target.src; $("zoom").showModal(); }
+});
+$("zoom").addEventListener("click", () => $("zoom").close());
+loadFiles();
+const initial = new URLSearchParams(location.search).get("q");
+if (initial) search(initial);
+</script>
+</body>
+</html>

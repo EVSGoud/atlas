@@ -1,0 +1,44 @@
+# Adds a self-hosted model server as the platform's default model (for users who haven't added their own).
+#   ollama  -> in production: vLLM, TGI or Ollama on a GPU instance (all speak the OpenAI API), or a
+#              hosted API under your key (set ATLAS_DEFAULT_LLM_* in cloud.env instead of using this file)
+#
+#   docker compose -f docker-compose.yml -f deploy/compose.llm.yml up -d --build --wait
+# The first start downloads the model (ATLAS_LLM_MODEL, ~4.7 GB for qwen2.5:7b) into a volume.
+services:
+  ollama:
+    image: ollama/ollama:0.12.6
+    ports: ["127.0.0.1:11434:11434"]
+    volumes: [ollama:/root/.ollama]
+    environment:
+      OLLAMA_KEEP_ALIVE: 24h
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      retries: 30
+    deploy:
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: all, capabilities: [gpu]}]   # remove this block to run on CPU
+
+  ollama-pull:                       # one-shot: make sure the model is downloaded before Atlas starts
+    image: ollama/ollama:0.12.6
+    entrypoint: ["ollama", "pull", "${ATLAS_LLM_MODEL:-qwen2.5:7b}"]
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    depends_on:
+      ollama: {condition: service_healthy}
+
+  api:
+    environment: &llm
+      ATLAS_DEFAULT_LLM_PROVIDER: openai_compatible
+      ATLAS_DEFAULT_LLM_BASE_URL: http://ollama:11434/v1
+      ATLAS_DEFAULT_LLM_MODEL: ${ATLAS_LLM_MODEL:-qwen2.5:7b}
+    depends_on:
+      ollama-pull: {condition: service_completed_successfully}
+  worker:
+    environment: *llm
+    depends_on:
+      ollama-pull: {condition: service_completed_successfully}
+
+volumes:
+  ollama:

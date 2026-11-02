@@ -1,9 +1,13 @@
 {
   "version": "0.2.0",
   "configurations": [
-    { "name": "Atlas API (local mode)", "type": "debugpy", "request": "launch", "module": "atlas.cli",
-      "args": ["serve", "--port", "8000"], "env": { "PYTHONPATH": "${workspaceFolder}/src;${workspaceFolder}" } },
-    { "name": "Flight-delay demo", "type": "debugpy", "request": "launch",
-      "program": "${workspaceFolder}/examples/flight_delay/run.py", "console": "integratedTerminal" }
+    { "name": "Atlas API + web UI (local mode)", "type": "debugpy", "request": "launch", "module": "atlas.cli",
+      "args": ["serve", "--port", "8000"], "cwd": "${workspaceFolder}/backend",
+      "env": { "PYTHONPATH": "${workspaceFolder}/backend/src;${workspaceFolder}/backend",
+               "ATLAS_WEB_DIR": "${workspaceFolder}/frontend/public" } },
+    { "name": "Flight-delay demo", "type": "debugpy", "request": "launch", "cwd": "${workspaceFolder}/backend",
+      "program": "${workspaceFolder}/backend/examples/flight_delay/run.py", "console": "integratedTerminal" },
+    { "name": "Flight-delay demo (real model)", "type": "debugpy", "request": "launch", "cwd": "${workspaceFolder}/backend",
+      "program": "${workspaceFolder}/backend/examples/flight_delay/live.py", "console": "integratedTerminal" }
   ]
 }

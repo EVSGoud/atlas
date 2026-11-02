@@ -1,0 +1,3 @@
+These files are copied unchanged from ACI.dev (https://github.com/aipotheosis-labs/aci,
+backend/apps, commit ba14b19, 2026-10-23), licensed under the Apache License 2.0 (see LICENSE).
+They are test fixtures for atlas.integrations.aci and are read as data only.

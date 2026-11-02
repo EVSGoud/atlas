@@ -1,0 +1,51 @@
+"""Cloud-mode worker: `atlas worker` (or `arq atlas.workers.arq_worker.WorkerSettings`)."""
+from __future__ import annotations
+
+from typing import Any
+
+from arq import Retry, cron
+from arq.connections import RedisSettings
+
+from atlas.container import Container
+from atlas.core.config import get_settings
+from atlas.core.logging import setup_logging
+
+
+async def startup(ctx: dict[str, Any]) -> None:
+    settings = get_settings()
+    setup_logging(settings.log_level, settings.log_json)
+    c = Container(settings, plugins=settings.plugins)
+    await c.startup()
+    ctx["c"] = c
+
+
+async def shutdown(ctx: dict[str, Any]) -> None:
+    await ctx["c"].shutdown()
+
+
+async def process_job(ctx: dict[str, Any], job: dict[str, Any]) -> None:
+    try:
+        await ctx["c"].handle_job(job)
+    except Exception as e:
+        if job.get("type") == "email" and ctx.get("job_try", 1) < 5:      # SMTP hiccup: back off and retry
+            raise Retry(defer=ctx.get("job_try", 1) * 30) from e
+        raise
+
+
+async def purge_expired(ctx: dict[str, Any]) -> None:
+    """Hourly: drop expired sessions, refresh tokens and email links."""
+    import time
+
+    from atlas.infra.db.repositories import TokenRepo
+    async with ctx["c"].db.session() as s:
+        await TokenRepo(s).purge_expired(time.time() - 24 * 3600)
+
+
+class WorkerSettings:
+    functions = [process_job]
+    cron_jobs = [cron(purge_expired, minute=7)]
+    on_startup = startup
+    on_shutdown = shutdown
+    redis_settings = RedisSettings.from_dsn(get_settings().redis_url)
+    max_jobs = 20
+    job_timeout = 600

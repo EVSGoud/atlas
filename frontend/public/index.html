@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atlas</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="fonts/fonts.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="auth" class="auth" hidden>
+  <form id="auth-form" class="auth-card">
+    <h1>Atlas</h1>
+    <p id="auth-title" class="muted">Sign in to your assistant.</p>
+    <p id="auth-note" class="note" role="status" hidden></p>
+    <label id="auth-email-wrap">Email<input id="auth-email" type="email" required autocomplete="username"></label>
+    <label id="auth-password-wrap"><span id="auth-password-label">Password</span><input id="auth-password" type="password" required minlength="10" maxlength="200" autocomplete="current-password"></label>
+    <p id="auth-error" class="error" role="alert" hidden></p>
+    <div class="row"><button id="auth-login" type="submit">Sign in</button></div>
+    <div id="auth-links" class="row small">
+      <button id="auth-to-signup" type="button" class="link">Create an account</button>
+      <button id="auth-to-signin" type="button" class="link" hidden>I have an account</button>
+      <button id="auth-to-forgot" type="button" class="link">Forgot password?</button>
+    </div>
+    <p id="auth-admin-note" class="muted small" hidden>The first account on this computer becomes the admin.</p>
+  </form>
+</div>
+
+<div id="shell" class="shell" hidden>
+  <nav class="nav" aria-label="Main">
+    <div class="brand">Atlas</div>
+    <a href="#chat" data-view="chat">Chat</a>
+    <a href="#runs" data-view="runs">Runs</a>
+    <a href="#tools" data-view="tools">Tools</a>
+    <a href="#library" data-view="library" id="nav-library" hidden>Library</a>
+    <a href="#vault" data-view="vault">Vault</a>
+    <a href="#models" data-view="models">Models</a>
+    <a href="#account" data-view="account">Account</a>
+    <a href="#setup" data-view="setup">Setup</a>
+    <div class="spacer"></div>
+    <button id="signout" class="ghost small" type="button">Sign out</button>
+  </nav>
+
+  <main class="main">
+    <!-- Chat -->
+    <section id="view-chat" class="view" hidden>
+      <header class="view-head"><h2>Chat</h2><span id="model-note" class="muted small"></span></header>
+      <div id="thread" class="thread" aria-live="polite"></div>
+      <form id="chat-form" class="composer">
+        <textarea id="chat-input" rows="2" placeholder="Ask Atlas to do something, e.g. “Find the lease and tell me the deposit”" required></textarea>
+        <button type="submit">Send</button>
+      </form>
+    </section>
+
+    <!-- Runs -->
+    <section id="view-runs" class="view" hidden>
+      <header class="view-head"><h2>Runs</h2><button id="runs-refresh" class="ghost small" type="button">Refresh</button></header>
+      <div id="runs-list" class="list"></div>
+    </section>
+
+    <!-- Tools -->
+    <section id="view-tools" class="view" hidden>
+      <header class="view-head"><h2>Tools</h2><span id="tools-count" class="muted small"></span></header>
+      <form id="tools-form" class="row">
+        <input id="tools-q" type="search" placeholder="Search by what you want to do, e.g. “list my emails”">
+        <button type="submit">Search</button>
+      </form>
+      <div id="tools-list" class="cards"></div>
+    </section>
+
+    <!-- Library -->
+    <section id="view-library" class="view" hidden>
+      <header class="view-head"><h2>Library</h2><span class="muted small">Find files by what's in them. Indexing runs on this computer; nothing is uploaded.</span></header>
+      <p id="lib-unavailable" class="note" hidden></p>
+      <div id="lib-job" class="panel"></div>
+      <div class="panel">
+        <h3>Folders</h3>
+        <div id="lib-folders" class="list"></div>
+        <form id="lib-add" class="form-grid">
+          <label class="wide">Add a folder<span class="row"><input id="lib-path" required placeholder="Full path, e.g. C:\Users\you\Documents"><button id="lib-browse" type="button" class="ghost">Browse…</button></span></label>
+          <div id="lib-picker" class="picker wide" hidden></div>
+          <fieldset id="lib-kinds" class="kinds wide"></fieldset>
+          <label>Skip (optional, comma-separated)<input id="lib-exclude" placeholder="drafts/*, *.tmp"></label>
+          <label>At most this many files (optional)<input id="lib-max" type="number" min="1" placeholder="the newest are kept"></label>
+          <p id="lib-estimate" class="muted small"></p>
+          <div class="row"><button id="lib-estimate-btn" type="button" class="ghost">How big is it?</button><button type="submit">Add and index</button></div>
+        </form>
+      </div>
+      <form id="lib-prefs" class="panel form-grid">
+        <h3>Indexing</h3>
+        <label>Speed<select name="mode"><option value="gentle">Gentle: keep the computer responsive</option><option value="fast">Fast: use the GPU fully</option></select></label>
+        <label>Files per batch<input name="batch_size" type="number" min="1" max="1000"></label>
+        <label>Full rescan every (hours)<input name="rescan_hours" type="number" min="0" step="1"></label>
+        <label class="check"><input name="only_on_power" type="checkbox"> Only while plugged in</label>
+        <label class="check"><input name="watch" type="checkbox"> Update files as they change</label>
+        <label class="check"><input name="captions" type="checkbox"> Describe photos (slower; applies after a restart)</label>
+        <div class="row"><button type="submit">Save</button></div>
+      </form>
+      <details id="lib-failures-wrap" class="panel"><summary>Files that couldn't be read</summary><div id="lib-failures"></div></details>
+    </section>
+
+    <!-- Vault -->
+    <section id="view-vault" class="view" hidden>
+      <header class="view-head"><h2>Vault</h2><span class="muted small">Your keys and sign-ins, stored encrypted. Runs ask for missing ones when they need them.</span></header>
+      <div id="vault-list" class="list"></div>
+      <form id="vault-form" class="panel form-grid">
+        <h3>Add or replace an API key</h3>
+        <label>App<input id="vault-app" required placeholder="brave_search" pattern="[a-z0-9_\-]+"></label>
+        <label>Key or token<input id="vault-secret" type="password" required autocomplete="off"></label>
+        <label>Label (optional)<input id="vault-label" placeholder="work key"></label>
+        <label>Expires (optional)<input id="vault-expires" type="date"></label>
+        <div class="row"><button type="submit">Save key</button><button id="vault-signin" type="button" class="ghost">Get sign-in link</button></div>
+        <p id="vault-msg" class="muted small"></p>
+      </form>
+      <div id="providers" class="panel"></div>
+    </section>
+
+    <!-- Models -->
+    <section id="view-models" class="view" hidden>
+      <header class="view-head"><h2>Models</h2><span class="muted small">Bring any model: hosted, cloud, gateway or running on this computer.</span></header>
+      <div id="profiles" class="list"></div>
+      <form id="setup-form" class="panel form-grid">
+        <h3>Add a model</h3>
+        <label>Provider<select id="setup-preset"></select></label>
+        <div id="setup-params" class="form-grid inner"></div>
+        <label id="setup-key-wrap">API key<input id="setup-key" type="password" autocomplete="off"></label>
+        <div class="row"><button id="setup-list" type="button" class="ghost">List models</button>
+          <button id="setup-discover" type="button" class="ghost">Find local servers</button>
+          <button id="setup-openrouter" type="button" class="ghost" hidden>Sign in with OpenRouter</button></div>
+        <label>Main model (planning)<input id="setup-main" list="setup-models" placeholder="choose or type"></label>
+        <label>Small model (optional)<input id="setup-small" list="setup-models" placeholder="for judgment and repair"></label>
+        <datalist id="setup-models"></datalist>
+        <p id="setup-notes" class="muted small"></p>
+        <div class="row"><button type="submit">Add and test</button></div>
+        <p id="setup-msg" class="small"></p>
+      </form>
+      <div id="ollama" class="panel"></div>
+    </section>
+
+    <!-- Account -->
+    <section id="view-account" class="view" hidden>
+      <header class="view-head"><h2>Account</h2></header>
+      <div id="acct-me" class="item"></div>
+      <form id="acct-lock" class="panel form-grid" hidden>
+        <h3>App lock</h3>
+        <input type="text" autocomplete="username" value="Atlas on this computer" hidden aria-hidden="true">
+        <p id="acct-lock-state" class="small"></p>
+        <label id="acct-lock-current-wrap">Current passphrase<input id="acct-lock-current" type="password" autocomplete="current-password"></label>
+        <label>New passphrase<input id="acct-lock-new" type="password" minlength="10" maxlength="200" required autocomplete="new-password"></label>
+        <div class="row"><button id="acct-lock-submit" type="submit">Turn on app lock</button><button id="acct-lock-remove" type="button" class="danger" hidden>Turn off</button></div>
+      </form>
+      <div class="panel">
+        <div class="view-head"><h3 id="acct-sessions-title">Where you're signed in</h3>
+          <div class="row"><button id="acct-others" type="button" class="ghost small">Close other sessions</button>
+            <button id="acct-everywhere" type="button" class="danger small">Close all</button></div></div>
+        <div id="acct-sessions" class="list"></div>
+      </div>
+      <div class="panel">
+        <h3>Devices</h3>
+        <p class="muted small">Scripts, the CLI and other apps use a device token: it can chat and use this computer's files, but can't change your account.</p>
+        <div id="acct-devices" class="list"></div>
+        <form id="acct-device-form" class="row"><input id="acct-device-name" required maxlength="100" placeholder="Device name, e.g. Work laptop"><button type="submit" class="ghost">Connect a device</button></form>
+        <p id="acct-device-token" class="small"></p>
+      </div>
+      <form id="acct-password-form" class="panel form-grid">
+        <h3>Change password</h3>
+        <label>Current password<input id="acct-current" type="password" required autocomplete="current-password"></label>
+        <label>New password<input id="acct-new" type="password" required minlength="10" maxlength="200" autocomplete="new-password"></label>
+        <p class="muted small">Your other sessions are signed out when you change it.</p>
+        <div class="row"><button type="submit">Change password</button></div>
+      </form>
+    </section>
+
+    <!-- First-run setup -->
+    <section id="view-setup" class="view" hidden>
+      <header class="view-head"><h2>Set up Atlas</h2>
+        <ol class="wiz-steps"><li>Model</li><li>Library</li><li>Done</li></ol></header>
+      <div id="wiz-1" class="panel">
+        <h3>1. Choose a model</h3>
+        <div id="wiz-model"></div>
+        <div class="row"><button id="wiz-next-1" type="button">Next</button></div>
+      </div>
+      <div id="wiz-2" class="panel" hidden>
+        <h3>2. Pick folders to search</h3>
+        <div id="wiz-library"></div>
+        <div class="row"><span id="wiz-lib-actions" class="row"><button id="wiz-start" type="button">Add and start indexing</button>
+          <button id="wiz-later" type="button" class="ghost">Add, index later</button></span>
+          <button id="wiz-skip-2" type="button" class="ghost">Skip</button></div>
+      </div>
+      <div id="wiz-3" class="panel" hidden>
+        <h3>3. Ready</h3>
+        <ul id="wiz-summary" class="small"></ul>
+        <div class="row"><button id="wiz-finish" type="button">Start using Atlas</button></div>
+      </div>
+    </section>
+  </main>
+</div>
+<div id="toast" class="toast" role="status" hidden></div>
+<script src="config.js"></script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

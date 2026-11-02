@@ -1,0 +1,15 @@
+# Weekly update PRs. Python dependencies: Dependabot bumps pyproject.toml; run `make lock` on the PR
+# (CI's supply-chain job fails until backend/requirements/*.txt match).
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /backend
+    schedule: {interval: weekly}
+    groups:
+      python: {patterns: ["*"]}
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: weekly}
+  - package-ecosystem: docker
+    directories: [/backend, /frontend]
+    schedule: {interval: weekly}

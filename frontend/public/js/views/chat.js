@@ -1,0 +1,148 @@
+// Chat: send a request, then follow its run (plan, steps, approvals, questions, app sign-ins, undo).
+import { $, api, button, esc, store, toast } from "../core.js";
+
+const FINAL = new Set(["done", "failed", "cancelled", "out_of_scope", "refused", "waiting"]);
+export const STATUS = { done: "good", waiting: "warn", failed: "bad", cancelled: "muted", out_of_scope: "info", refused: "bad" };
+const conversation = store.get("atlas.session") || `web-${Math.random().toString(36).slice(2, 10)}`;
+store.set("atlas.session", conversation);
+const runCards = new Map();
+
+export async function load() {
+  try {
+    const profiles = await api("/v1/models");
+    const main = profiles.find((p) => p.role === "main" && p.is_default) || profiles.find((p) => p.role === "main");
+    $("model-note").innerHTML = main ? `Planning with <b>${esc(main.model)}</b>` :
+      `No model yet. <a href="#models">Add one</a> to start.`;
+  } catch (e) { $("model-note").textContent = ""; }
+}
+
+$("chat-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const text = $("chat-input").value.trim();
+  if (!text) return;
+  $("chat-input").value = "";
+  const bubble = document.createElement("div");
+  bubble.className = "msg-user";
+  bubble.textContent = text;
+  $("thread").append(bubble);
+  try {
+    const run = await api("/v1/chat", { method: "POST", body: { session_id: conversation, message: text } });
+    showRun(run.run_id, run);
+  } catch (err) { toast(err.message); }
+});
+$("chat-input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("chat-form").requestSubmit(); }
+});
+
+export function showRun(runId, initial) {
+  let card = runCards.get(runId);
+  if (!card) {
+    card = document.createElement("article");
+    card.className = "run";
+    runCards.set(runId, card);
+    $("thread").append(card);
+  }
+  if (initial) paintRun(card, initial, []);
+  poll(runId, card);
+  card.scrollIntoView({ block: "end", behavior: "smooth" });
+}
+
+async function poll(runId, card) {
+  if (card.polling) return;
+  card.polling = true;
+  try {
+    let run = null;
+    for (let i = 0; i < 200; i++) {          // the server sends each change and ends a stream every few minutes
+      await stream(`/v1/runs/${runId}/events`, (d) => { run = d.run; paintRun(card, d.run, d.trace); });
+      const waitingForConnect = run && run.status === "waiting" && run.pending && run.pending.kind === "connect";
+      if (run && FINAL.has(run.status) && !waitingForConnect) break;     // a sign-in resumes on its own: keep watching
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  } catch (e) { toast(e.message); } finally { card.polling = false; }
+}
+
+function paintRun(card, run, trace) {
+  const steps = (run.plan || []).map((n) => {
+    const state = n.state || "pending";
+    const label = n.type === "approval" ? "Ask you to approve" : n.type === "judgment" ? "Think it through" : (n.tool || "").replace("__", " · ");
+    return `<li class="${esc(state)}"><span class="dot"></span><span>${esc(label)}</span><span class="pill ${state === "done" ? "good" : "muted"}">${esc(state)}</span></li>`;
+  }).join("");
+  const discovery = run.discovery && run.discovery.added && run.discovery.added.length
+    ? `<p class="muted small">Looked beyond the usual tools and found: ${esc(run.discovery.added.join(", "))}</p>` : "";
+  const missing = (run.missing || []).map((m) =>
+    `<li>${esc(m.need)}${m.closest && m.closest.length ? ` · closest: ${esc(m.closest.join("; "))}` : ""}${m.blocked && m.blocked.length ? ` · turned off by your rules: ${esc(m.blocked.join(", "))}` : ""}</li>`).join("");
+  const events = (trace || []).slice(-40).map((e) => `<li>${esc(e.event)} ${esc(e.tool || e.node || "")}</li>`).join("");
+  card.innerHTML = `
+    <div class="run-head"><b>${esc(run.goal || run.request || "")}</b>
+      <span class="pill ${STATUS[run.status] || "info"}">${esc(run.status.replaceAll("_", " "))}</span></div>
+    ${steps ? `<ul class="steps">${steps}</ul>` : ""}
+    ${discovery}
+    <div class="pending-slot"></div>
+    ${run.reply ? `<p class="reply">${esc(run.reply)}</p>` : ""}
+    ${missing ? `<ul class="small">${missing}</ul>` : ""}
+    ${run.undo_report ? `<p class="muted small">Undo: ${esc(run.undo_report.join("; "))}</p>` : ""}
+    <div class="row actions"></div>
+    ${events ? `<details class="trace"><summary>What happened (${trace.length} events)</summary><ol>${events}</ol></details>` : ""}`;
+  const slot = card.querySelector(".pending-slot"), actions = card.querySelector(".actions");
+  if (run.status === "waiting" && run.pending) slot.append(pendingBox(run));
+  if (run.status === "done" && !run.undo_report) {
+    actions.append(button("Undo what it changed", "ghost small", async () => {
+      await api(`/v1/runs/${run.run_id}/undo?wait=true`, { method: "POST" }); poll(run.run_id, card);
+    }));
+  }
+}
+
+function pendingBox(run) {
+  const p = run.pending, box = document.createElement("div");
+  box.className = `pending ${p.kind}`;
+  const resume = (path, body) => async () => {
+    await api(`/v1/runs/${run.run_id}/${path}`, { method: "POST", body });
+    poll(run.run_id, runCards.get(run.run_id));
+  };
+  const row = document.createElement("div");
+  row.className = "row";
+  if (p.kind === "approval" && p.step) {          // one call that would send data off this computer
+    box.innerHTML = `<b>${esc(p.message)}</b><span class="muted small">Check where it goes and what it sends. Text in files, emails and web pages can carry instructions you didn't write.</span>
+      <pre class="mono">${esc(JSON.stringify(p.args, null, 1).slice(0, 2000))}</pre>`;
+    row.append(button("Allow once", "", resume("approve", {})),
+      button("Allow for this chat", "ghost", resume("approve", { grant: "session" })),
+      button("Skip this", "ghost", resume("approve", { reject_branches: [p.branch || "step"] })),
+      button("Cancel and undo", "danger", resume("approve", { cancel: true })));
+  } else if (p.kind === "approval") {
+    box.innerHTML = `<b>${esc(p.message || "Approve the next steps?")}</b>`;
+    const checks = document.createElement("div");
+    checks.className = "checks";
+    const branches = (p.items || []).filter((i) => i.branch);
+    branches.forEach((item, idx) => {
+      const what = item.ctx && item.ctx.root ? (item.ctx.root.title || item.ctx.root.name || item.branch) : item.branch;
+      checks.insertAdjacentHTML("beforeend", `<label><input type="checkbox" id="ap-${run.run_id}-${idx}" checked data-branch="${esc(item.branch)}"> ${esc(what)}${item.note ? ` · ${esc(item.note)}` : ""}</label>`);
+    });
+    if (!branches.length && (p.items || []).length) checks.innerHTML = `<pre class="mono">${esc(JSON.stringify(p.items, null, 1).slice(0, 800))}</pre>`;
+    box.append(checks);
+    row.append(button("Approve", "", async () => {
+      const reject = [...checks.querySelectorAll("input[data-branch]")].filter((c) => !c.checked).map((c) => c.dataset.branch);
+      await resume("approve", { reject_branches: reject })();
+    }), button("Cancel and undo", "danger", resume("approve", { cancel: true })));
+    if (branches.length) row.insertAdjacentHTML("afterbegin", `<span class="muted small">Untick anything you don't want.</span>`);
+  } else if (p.kind === "question") {
+    box.innerHTML = `<b>${esc(p.question || "Atlas has a question")}</b>`;
+    const input = document.createElement("input");
+    input.placeholder = "Your answer";
+    row.append(input, button("Answer", "", async () => { if (input.value.trim()) await resume("answer", { text: input.value.trim() })(); }));
+  } else if (p.kind === "connect") {
+    box.innerHTML = `<b>${esc(p.message || "Connect an app to continue")}</b><span class="muted small">Opens in a new tab. When you finish, this request continues by itself.</span>`;
+    for (const app of p.apps || [p.app]) {
+      const how = (p.how || {})[app] || "token";
+      const a = document.createElement("a");
+      a.href = (p.connect_urls || {})[app] || p.connect_url;
+      a.target = "_blank";
+      a.rel = "noopener";
+      a.textContent = how === "oauth" ? `Sign in to ${app}` : how === "api_key" ? `Add your ${app} key` : `Connect ${app}`;
+      a.className = "button-link";
+      row.append(a);
+    }
+    row.append(button("I've connected it", "ghost small", resume("answer", { text: "connected" })));
+  }
+  box.append(row);
+  return box;
+}

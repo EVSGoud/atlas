@@ -1,0 +1,13 @@
+Atlas
+Copyright 2026 the Atlas contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It includes or is derived from the following third-party material:
+
+- ACI.dev integration definitions (https://github.com/aipotheosis-labs/aci), Apache License 2.0.
+  A few app definitions are copied unchanged as test fixtures in backend/tests/fixtures/aci;
+  `atlas catalog import-aci` reads a user-supplied copy as data.
+
+- IBM Plex fonts (https://github.com/IBM/plex), Copyright 2018 IBM Corp.,
+  SIL Open Font License 1.1 (see frontend/public/fonts/OFL.txt).
