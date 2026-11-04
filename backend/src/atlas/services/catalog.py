@@ -23,6 +23,11 @@ def card_payload(card: ToolCard) -> dict[str, Any]:
     return card.model_dump(mode="json", exclude=_SKIP_IN_DB)
 
 
+def _behaviour(card: dict[str, Any]) -> tuple[Any, ...]:
+    """What a tool does, as opposed to how it's described (rewritten descriptions don't count)."""
+    return card.get("risk"), card.get("input_schema"), card.get("binding")
+
+
 class CatalogService:
     def __init__(self, index: ToolIndex) -> None:
         self.index = index
@@ -43,9 +48,14 @@ class CatalogService:
 
     async def upsert(self, s: AsyncSession, card: ToolCard, *, owner_id: str | None, embedder: Embedder,
                      server_id: str | None = None) -> tuple[str, bool]:
-        row, changed = await ToolRepo(s).upsert(
+        repo = ToolRepo(s)
+        payload = card_payload(card)
+        before = await repo.find(owner_id, card.name)
+        if before and _behaviour(before.card) != _behaviour(payload):
+            await repo.drop_grants(owner_id, card.name)      # "always allow" was said about the old tool
+        row, changed = await repo.upsert(
             owner_id=owner_id, name=card.name, app=card.app, source=card.source,
-            card=card_payload(card), schema_hash=card.schema_hash(), server_id=server_id)
+            card=payload, schema_hash=card.schema_hash(), server_id=server_id)
         if changed:
             await self.index.index_tool(s, row.id, card, embedder)
         return row.id, changed

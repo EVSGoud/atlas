@@ -153,7 +153,7 @@ def register(container):
     async def forecast(city: str): ...
 ```
 
-Users add MCP servers and OpenAPI specs at runtime through the API; those tools stay private to the user who added them.
+Users add tools at runtime through the API: one endpoint at a time ([tool contract](docs/TOOL_CONTRACT.md)), or by importing an MCP server or OpenAPI spec. Those tools stay private to the user who added them, unless an admin registers one for everyone.
 
 ### Importing a large integration catalog
 

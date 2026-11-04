@@ -1,4 +1,4 @@
-"""Tool catalog for the caller: list, search, enable/disable, add MCP servers and OpenAPI specs."""
+"""Tool catalog for the caller: list, search, enable/disable, register one endpoint, add MCP servers and OpenAPI specs."""
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
@@ -7,9 +7,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from atlas.api.deps import RateLimiter, container, db, limiter, scoped
 from atlas.container import Container
-from atlas.domain.models import Principal
-from atlas.infra.db.repositories import McpServerRepo
+from atlas.core.errors import Forbidden
+from atlas.domain.models import Principal, ToolContract
+from atlas.infra.db.repositories import McpServerRepo, ToolRepo
+from atlas.services.onboarding import contract_from_card
 from atlas.services.search.router import ToolRouter
+from atlas.services.search.tool_index import card_from_row
 
 router = APIRouter(prefix="/tools", tags=["tools"])
 
@@ -27,6 +30,10 @@ class OpenApiBody(BaseModel):
     auth_ref: str | None = None
 
 
+class ToolBody(ToolContract):
+    shared: bool = False                        # admins: everyone gets this tool, each with their own credentials
+
+
 class EnableBody(BaseModel):
     enabled: bool
 
@@ -34,14 +41,40 @@ class EnableBody(BaseModel):
 def _public(card: Any) -> dict[str, Any]:
     return {"id": card.id, "name": card.name, "app": card.app, "description": card.enriched_description or card.description,
             "risk": card.risk.value, "owner": "you" if card.owner != "system" else "system", "source": card.source,
-            "capabilities": card.capabilities}
+            "capabilities": card.capabilities, "version": card.version, "checked": bool(card.binding.expected_output),
+            "undoable": bool(card.binding.saga.compensate_tool)}
 
 
 @router.get("")
-async def list_tools(p: Principal = Depends(scoped("tools:read")), s: AsyncSession = Depends(db),
+async def list_tools(everything: bool = False, p: Principal = Depends(scoped("tools:read")), s: AsyncSession = Depends(db),
                      c: Container = Depends(container)) -> list[dict[str, Any]]:
+    """What you can use; with ?everything=true, the whole registry as you see it, each marked `offered` or not."""
     policy = await c.policies.engine_for(s, p.user_id)
-    return [_public(t) for t in (await c.catalog.toolset(s, p.user_id)).all() if policy.can_offer(p, t)]
+    tools = [{**_public(t), "offered": policy.can_offer(p, t)} for t in (await c.catalog.toolset(s, p.user_id)).all()]
+    return tools if everything else [t for t in tools if t["offered"]]
+
+
+def _contract(body: ToolBody, p: Principal) -> ToolContract:
+    if body.shared and "admin" not in p.scopes:
+        raise Forbidden("only admins can add a tool for everyone")
+    return ToolContract(**body.model_dump(exclude={"shared"}))
+
+
+@router.post("/check")
+async def check_tool(body: ToolBody, p: Principal = Depends(scoped("tools:read")), s: AsyncSession = Depends(db),
+                     c: Container = Depends(container)) -> dict[str, Any]:
+    """A preview: the rules, the risk and the request this tool would make. Nothing is saved."""
+    return await c.onboarding.review_tool(s, p.user_id, _contract(body, p), admin="admin" in p.scopes, shared=body.shared)
+
+
+@router.post("", status_code=201)
+async def register_tool(body: ToolBody, p: Principal = Depends(scoped("tools:write")), s: AsyncSession = Depends(db),
+                        c: Container = Depends(container)) -> dict[str, Any]:
+    """Add one endpoint to the registry, or update it. See docs/TOOL_CONTRACT.md."""
+    contract = _contract(body, p)
+    models = await c.models.for_user(s, p.user_id)
+    return await c.onboarding.register_tool(s, p.user_id, contract, admin="admin" in p.scopes, shared=body.shared,
+                                            llm=models.llm, embedder=models.embedder)
 
 
 @router.get("/search")
@@ -60,6 +93,12 @@ async def set_enabled(tool_id: str, body: EnableBody, p: Principal = Depends(sco
                       s: AsyncSession = Depends(db), c: Container = Depends(container)) -> dict[str, Any]:
     await c.catalog.set_enabled(s, p.user_id, tool_id, body.enabled)
     return {"id": tool_id, "enabled": body.enabled}
+
+
+@router.delete("/{tool_id}", status_code=204)
+async def remove_tool(tool_id: str, p: Principal = Depends(scoped("tools:write")), s: AsyncSession = Depends(db),
+                      c: Container = Depends(container)) -> None:
+    await c.onboarding.remove_tool(s, p.user_id, tool_id, admin="admin" in p.scopes)
 
 
 @router.get("/servers")
@@ -106,3 +145,18 @@ async def add_openapi(body: OpenApiBody, p: Principal = Depends(scoped("tools:wr
     names = await c.onboarding.add_openapi(s, p.user_id, app=body.app, spec=body.spec, base_url=body.base_url,
                                            auth_ref=body.auth_ref, llm=models.llm, embedder=models.embedder)
     return {"added": names}
+
+
+@router.get("/{tool_id}")
+async def get_tool(tool_id: str, p: Principal = Depends(scoped("tools:read")), s: AsyncSession = Depends(db)) -> dict[str, Any]:
+    """One registry entry, as stored. Fixed hidden arguments stay out of it: imported tools can carry them."""
+    row = await ToolRepo(s).get_visible(p.user_id, tool_id)
+    card = card_from_row(row)
+    admin = "admin" in p.scopes
+    mine = row.source != "native" and (row.owner_id == p.user_id or (row.owner_id is None and admin))
+    b = card.binding
+    return {**_public(card), "shared": row.owner_id is None, "updated_at": row.updated_at, "can_remove": mine,
+            "contract": contract_from_card(card) if mine and row.source == "contract" else None,
+            "input_schema": card.input_schema, "output_schema": b.expected_output, "example_queries": card.example_queries,
+            "kind": b.kind, "endpoint": b.endpoint, "method": b.method if b.kind == "http" else None, "auth_ref": b.auth_ref,
+            "timeout_s": b.timeout_s, "retries": b.max_retries, "idempotent": b.idempotent, "undo_tool": b.saga.compensate_tool}

@@ -24,6 +24,8 @@ async def shutdown(ctx: dict[str, Any]) -> None:
 
 
 async def process_job(ctx: dict[str, Any], job: dict[str, Any]) -> None:
+    if "run_id" in job and ctx.get("job_try", 1) > 1:
+        return                         # redelivered after a worker died: the sweep picks up from the last save
     try:
         await ctx["c"].handle_job(job)
     except Exception as e:
@@ -41,11 +43,16 @@ async def purge_expired(ctx: dict[str, Any]) -> None:
         await TokenRepo(s).purge_expired(time.time() - 24 * 3600)
 
 
+async def sweep_runs(ctx: dict[str, Any]) -> None:
+    """Every minute: pick up runs whose worker died, and expire runs paused for too long."""
+    await ctx["c"].assistant.sweep()
+
+
 class WorkerSettings:
     functions = [process_job]
-    cron_jobs = [cron(purge_expired, minute=7)]
+    cron_jobs = [cron(purge_expired, minute=7), cron(sweep_runs, second=30)]
     on_startup = startup
     on_shutdown = shutdown
     redis_settings = RedisSettings.from_dsn(get_settings().redis_url)
     max_jobs = 20
-    job_timeout = 600
+    job_timeout = 900

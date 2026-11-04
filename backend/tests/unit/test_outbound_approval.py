@@ -11,6 +11,7 @@ from typing import Any, cast
 from atlas.domain.models import Binding, Plan, PlanNode, Principal, Risk, ToolCard, ToolResult, ToolSet
 from atlas.domain.policy import PolicyEngine
 from atlas.infra.adapters.base import UserVault
+from atlas.infra.llm.base import ScriptedLLM
 from atlas.services.executor import Executor, RunContext
 
 ME = Principal(user_id="u1")
@@ -36,7 +37,7 @@ TOOLS = [card("files__read", "native", Risk.READ), card("notes__post", "http", R
 
 def ctx(policy: PolicyEngine) -> RunContext:
     return RunContext(principal=ME, tools=ToolSet("u1", TOOLS), router=cast(Any, None), policy=policy,
-                      llm=cast(Any, None), adapters={"native": Fake(), "http": Fake()},  # type: ignore[dict-item]
+                      llm=ScriptedLLM({}), adapters={"native": Fake(), "http": Fake()},  # type: ignore[dict-item]
                       vault=UserVault("u1", {}))
 
 

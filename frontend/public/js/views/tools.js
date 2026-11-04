@@ -1,7 +1,10 @@
-// Tools: the apps Atlas can use (pick one to see its tools), and a search by what you want to do.
+// Tools: the apps Atlas can use (pick one to see its tools), a search by what you want to do, the registry, and
+// adding a tool (the last two live in registry.js and addtool.js).
 import { $, api, esc, toast } from "../core.js";
 import { icon } from "../icons.js";
 import { appName, appTile, riskPill, toolLabel } from "../ui.js";
+import { editContract, loadAdd } from "./addtool.js";
+import { loadRegistry, openTool } from "./registry.js";
 
 let allTools = null, byApp = new Map(), openApp = null;
 
@@ -12,6 +15,23 @@ function row(t, withApp) {
     <div class="meta"><b>${esc(toolLabel(t.name))}</b>${withApp ? `<span class="muted small">${esc(appName(t.app))}</span>` : ""}
       <span class="small muted">${esc(t.description)}</span></div>${riskPill(t.risk)}</div>`;
 }
+
+function showTab(tab) {
+  for (const b of $("tools-tabs").querySelectorAll("button")) b.classList.toggle("active", b.dataset.tab === tab);
+  for (const name of ["apps", "registry", "add"]) $(`tools-pane-${name}`).hidden = name !== tab;
+  if (tab === "registry") loadRegistry();
+  if (tab === "add") loadAdd();
+}
+$("tools-tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) showTab(b.dataset.tab); });
+
+// the other panes tell this one when the registry changed, or that a tool should open for editing
+document.addEventListener("tools:changed", async (e) => {
+  allTools = null;
+  await load();
+  if (e.detail && e.detail.tool) { showTab("registry"); await loadRegistry(true); openTool(e.detail.tool); }
+  else loadRegistry(true);
+});
+document.addEventListener("tools:edit", (e) => { showTab("add"); editContract(e.detail); });
 
 export async function load() {
   if (!allTools) {

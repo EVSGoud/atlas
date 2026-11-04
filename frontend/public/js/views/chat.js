@@ -3,9 +3,9 @@ import { $, api, button, esc, store, stream, toast } from "../core.js";
 import { icon } from "../icons.js";
 import { appName, appTile, toolLabel } from "../ui.js";
 
-const FINAL = new Set(["done", "failed", "cancelled", "out_of_scope", "refused", "waiting"]);
-export const STATUS = { done: "good", waiting: "warn", failed: "bad", cancelled: "muted", out_of_scope: "info", refused: "bad" };
-export const LABEL = { done: "Done", waiting: "Needs you", failed: "Failed", cancelled: "Cancelled", out_of_scope: "Can't do that",
+const FINAL = new Set(["done", "failed", "cancelled", "out_of_scope", "refused", "waiting", "expired"]);
+export const STATUS = { done: "good", waiting: "warn", failed: "bad", cancelled: "muted", out_of_scope: "info", refused: "bad", expired: "muted" };
+export const LABEL = { done: "Done", waiting: "Needs you", failed: "Failed", cancelled: "Cancelled", out_of_scope: "Can't do that", expired: "Expired",
                        refused: "Refused", running: "Running", planning: "Planning", queued: "Queued" };
 const conversation = store.get("atlas.session") || `web-${Math.random().toString(36).slice(2, 10)}`;
 store.set("atlas.session", conversation);
@@ -106,7 +106,7 @@ function paintRun(card, run, trace) {
     ${events ? `<details class="trace"><summary>What happened (${trace.length} events)</summary><ol>${events}</ol></details>` : ""}`;
   const slot = card.querySelector(".pending-slot"), actions = card.querySelector(".actions");
   if (run.status === "waiting" && run.pending) slot.append(pendingBox(run));
-  if (run.status === "done" && !run.undo_report) {
+  if (["done", "failed", "expired"].includes(run.status) && (run.plan || []).length && !run.undo_report) {
     actions.append(button("Undo what it changed", "ghost small", async () => {
       await api(`/v1/runs/${run.run_id}/undo?wait=true`, { method: "POST" }); poll(run.run_id, card);
     }));
@@ -170,5 +170,9 @@ function pendingBox(run) {
     row.append(button("I've connected it", "ghost small", resume("answer", { text: "connected" })));
   }
   box.append(row);
+  if (p.expires_at) {
+    const left = p.expires_at - Date.now() / 1000;
+    box.insertAdjacentHTML("beforeend", `<span class="muted small">Stops waiting in ${left > 86400 ? `${Math.round(left / 86400)} days` : `${Math.max(1, Math.round(left / 3600))} hours`}.</span>`);
+  }
   return box;
 }

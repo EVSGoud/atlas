@@ -306,6 +306,10 @@ class ToolRepo:
             row.card, row.schema_hash, row.version, row.updated_at = card, schema_hash, row.version + 1, time.time()
         return row, changed
 
+    async def drop_grants(self, owner_id: str | None, name: str) -> None:
+        q = delete(m.GrantRow).where(m.GrantRow.tool == name)
+        await self.s.execute(q if owner_id is None else q.where(m.GrantRow.user_id == owner_id))
+
     async def delete_for_server(self, server_id: str) -> None:
         await self.s.execute(delete(m.ToolRow).where(m.ToolRow.server_id == server_id))
 
@@ -400,9 +404,9 @@ class RunRepo(_Owned):
             raise NotFound("run not found")
         return row
 
-    async def create(self, run_id: str, session_id: str, request: str) -> m.RunRow:
+    async def create(self, run_id: str, session_id: str, request: str, snapshot: dict[str, Any]) -> m.RunRow:
         row = m.RunRow(id=run_id, user_id=self.user_id, session_id=session_id, request=request,
-                       status="queued", snapshot={})
+                       status="queued", snapshot=snapshot)
         self.s.add(row)
         await self.s.flush()
         return row
@@ -411,6 +415,12 @@ class RunRepo(_Owned):
         row = await self.get(run_id)
         row.status, row.snapshot, row.updated_at = status, snapshot, time.time()
 
+    async def claim(self, run_id: str, was: str, now_is: str) -> bool:
+        """Move a run on only if it's still in the state you saw: exactly one job gets to start it."""
+        res = await self.s.execute(update(m.RunRow).where(m.RunRow.id == run_id, m.RunRow.status == was)
+                                   .values(status=now_is, updated_at=time.time()))
+        return bool(res.rowcount)  # type: ignore[attr-defined]
+
     async def list(self, limit: int = 20) -> list[m.RunRow]:
         q = select(m.RunRow).where(m.RunRow.user_id == self.user_id).order_by(m.RunRow.created_at.desc()).limit(limit)
         return list((await self.s.execute(q)).scalars())
@@ -418,6 +428,32 @@ class RunRepo(_Owned):
     async def waiting(self) -> builtins.list[m.RunRow]:
         q = select(m.RunRow).where(m.RunRow.user_id == self.user_id, m.RunRow.status == "waiting")
         return list((await self.s.execute(q)).scalars())
+
+
+class RunSweep:
+    """Finding runs nobody is working on, across all users. Only the sweeper and job heartbeats use this."""
+    ACTIVE = ("queued", "planning", "running")
+
+    def __init__(self, s: AsyncSession) -> None:
+        self.s = s
+
+    async def touch(self, run_id: str) -> None:
+        await self.s.execute(update(m.RunRow).where(m.RunRow.id == run_id, m.RunRow.status.in_(self.ACTIVE))
+                             .values(updated_at=time.time()))
+
+    async def abandoned(self, before: float) -> list[m.RunRow]:
+        q = select(m.RunRow).where(m.RunRow.status.in_(self.ACTIVE), m.RunRow.updated_at <= before)
+        return list((await self.s.execute(q)).scalars())
+
+    async def paused(self) -> list[m.RunRow]:
+        return list((await self.s.execute(select(m.RunRow).where(m.RunRow.status == "waiting"))).scalars())
+
+    async def take(self, row: m.RunRow, status: str | None = None) -> bool:
+        """True for exactly one caller: nothing has touched the row since it was read."""
+        res = await self.s.execute(update(m.RunRow).where(m.RunRow.id == row.id, m.RunRow.status == row.status,
+                                                          m.RunRow.updated_at == row.updated_at)
+                                   .values(status=status or row.status, updated_at=time.time()))
+        return bool(res.rowcount)  # type: ignore[attr-defined]
 
 
 class MemoryRepo(_Owned):

@@ -26,6 +26,20 @@ def classify(status: int | None, ok: bool) -> str:
             404: "not_found", 409: "conflict"}.get(status or 0, "error")
 
 
+def soft_error(data: Any) -> str | None:
+    """Why a successful response is really a failure, or None. Plenty of APIs answer 200 with the error in the body."""
+    if not isinstance(data, dict):
+        return None
+    said = str(data.get("error") or data.get("message") or "the service reported a failure")
+    if data.get("ok") is False or data.get("success") is False:
+        return said
+    if data.get("errors") and not data.get("data"):
+        return str(data["errors"])[:500]
+    if data.get("error") and set(data) <= {"error", "message", "code", "status"}:
+        return said
+    return None
+
+
 def check_postconditions(data: Any, conditions: list[str]) -> str | None:
     """Return an outcome label if a postcondition fails, else None."""
     for cond in conditions:

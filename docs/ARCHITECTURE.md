@@ -88,6 +88,8 @@ Resolution per role: the user's default profile → the server default from sett
 
 **Imported catalogs (ACI.dev).** `atlas catalog import-aci <aci>/backend/apps` turns ACI's integration definitions (Apache 2.0) into shared catalog cards: 968 tools across 98 apps. About 98% are declarative REST calls, so Atlas calls each vendor's API **directly** with its own HTTP adapter and the user's credentials. ACI's server isn't involved. Each card's binding carries the HTTP method, the URL template, which section (path, query, header, body) each argument goes to, hidden fixed arguments, and the app's auth scheme (API key in a header or query, or an OAuth bearer token). Its `auth_ref` is the app name, so a missing credential triggers the usual connect pause. Risk comes from the HTTP method plus name hints, and payment apps are financial (denied by default). ACI's "connector" functions (custom code inside ACI) are skipped. Imported descriptions go through the poisoning scan like any other tool.
 
+**Registering one endpoint.** `POST /v1/tools` takes a tool contract (see [TOOL_CONTRACT.md](TOOL_CONTRACT.md)) and applies the same rules, without needing an OpenAPI spec. A tool can raise its own risk, but only an admin can lower it. When a tool's risk, arguments or endpoint change, its standing grants are dropped.
+
 **Search.** BM25 ranking and vector ranking over a user's visible views, collapsed to tools by best view and merged with reciprocal rank fusion, then filtered by policy.
 
 **Binding.** The planner names capabilities; the router binds each to a tool (an exact capability match wins, otherwise semantic search).
@@ -118,6 +120,23 @@ Resolution per role: the user's default profile → the server default from sett
   run's stream wakes as soon as this process saves the run (`core/changes.py`), and otherwise rechecks
   every 2 s, which catches cloud workers. Streams end after 5 minutes and the client reconnects, so an
   ended session also stops its streams.
+
+## Durable runs
+
+A run is one JSON document (`runs.snapshot`), and only the job working on it writes to it. It's saved after each wave of steps, after every call with side effects, and at each undo.
+
+- **Before a side effect:** a call that isn't safe to repeat (not a read, not idempotent) is written to `inflight` before it starts, and cleared once it's finished and saved.
+- **Heartbeat:** a running job touches `updated_at` every 30 seconds. No heartbeat for 2 minutes means the worker is gone.
+- **The sweep:** local mode sweeps at startup and every minute, cloud workers every minute. Exactly one sweep takes each abandoned run (a conditional update).
+- **Picking a run up:** nothing planned yet: plan again. A question still open: back to waiting. Otherwise it continues from the last save: finished steps stay finished, reads run again, and anything left in `inflight` comes back to the user, whatever they approved before. After 3 restarts the run fails.
+- **Queue redelivery:** a job arq delivers a second time does nothing, and `start` only proceeds from `queued`. The sweep owns recovery, so a run has one path back.
+- **Paused runs expire:** 24 hours for approvals, 7 days for questions and sign-ins (`ATLAS_APPROVAL_TTL_S`, `ATLAS_QUESTION_TTL_S`). Changes already made stay in place, and Undo stays available.
+
+Other limits: `ATLAS_RUN_TIMEOUT_S` is working time across the whole run, not counting pauses. A run makes at most 5 calls at once, and one write at a time per app. A patch can't be patched and adds at most 3 steps.
+
+A timed-out call that isn't safe to repeat is never retried: it comes back to the user. Only `429` retries, because it says the call didn't happen.
+
+When a run finishes, one more LLM call writes the answer from the results (fenced as untrusted data). If that fails, the summary of what changed stands alone.
 
 ## Guardrails
 

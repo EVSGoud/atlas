@@ -71,13 +71,97 @@
     <!-- Tools -->
     <section id="view-tools" class="view" hidden>
       <header class="view-head"><h2>Tools</h2><span id="tools-count" class="muted small"></span></header>
-      <form id="tools-form" class="search-bar">
-        <span class="search-icon" id="tools-search-icon"></span>
-        <input id="tools-q" type="search" placeholder="What do you want to do? e.g. “list my emails”">
-      </form>
-      <div id="tools-results" class="list" hidden></div>
-      <div id="tools-apps" class="app-grid"></div>
-      <div id="tools-app" class="panel" hidden></div>
+      <div class="tabs" id="tools-tabs">
+        <button type="button" data-tab="apps" class="active">Apps</button>
+        <button type="button" data-tab="registry">Registry</button>
+        <button type="button" data-tab="add">Add a tool</button>
+      </div>
+
+      <div id="tools-pane-apps" class="pane">
+        <form id="tools-form" class="search-bar">
+          <span class="search-icon" id="tools-search-icon"></span>
+          <input id="tools-q" type="search" placeholder="What do you want to do? e.g. “list my emails”">
+        </form>
+        <div id="tools-results" class="list" hidden></div>
+        <div id="tools-apps" class="app-grid"></div>
+        <div id="tools-app" class="panel" hidden></div>
+      </div>
+
+      <div id="tools-pane-registry" class="pane" hidden>
+        <p class="lede">Every tool Atlas knows about, however it connects. This is what's stored in the database, and what the planner chooses from.</p>
+        <div id="reg-stats" class="stats"></div>
+        <div class="filters">
+          <input id="reg-q" type="search" placeholder="Filter by name or app">
+          <select id="reg-source" aria-label="Where it came from"></select>
+          <select id="reg-risk" aria-label="Risk"></select>
+          <label class="check"><input id="reg-mine" type="checkbox"> Only mine</label>
+        </div>
+        <div id="reg-detail" class="panel" hidden></div>
+        <div class="panel flush"><div class="scroll"><table>
+          <thead><tr><th>Tool</th><th>From</th><th>Risk</th><th>Who has it</th><th>Checks</th><th>Version</th></tr></thead>
+          <tbody id="reg-rows"></tbody>
+        </table></div></div>
+        <div class="row spread"><span id="reg-shown" class="muted small"></span><button id="reg-more" type="button" class="ghost small" hidden>Show more</button></div>
+      </div>
+
+      <div id="tools-pane-add" class="pane" hidden>
+        <p class="lede">Add one API endpoint to the registry. Atlas checks it against the <b>tool contract</b> as you type; nothing is saved until you add it.</p>
+        <div class="add-tool">
+          <form id="add-form" class="panel form-grid" autocomplete="off">
+            <h3>What it is</h3>
+            <label>App<input id="add-app" required placeholder="crm" pattern="[a-z][a-z0-9_]{1,31}" title="Lowercase letters, digits and underscores"></label>
+            <label>Tool name<input id="add-name" required placeholder="add_note" pattern="[a-z][a-z0-9_]{1,63}" title="Lowercase letters, digits and underscores"></label>
+            <label class="wide">What it does<textarea id="add-description" rows="2" required minlength="10" placeholder="Add a note to a customer record."></textarea></label>
+            <label class="wide">How people would ask for it (optional, comma-separated)<input id="add-capabilities" placeholder="add customer note, note on a customer"></label>
+
+            <h3>How to call it</h3>
+            <div class="wide call-line">
+              <label>Method<select id="add-method"><option>POST</option><option>GET</option><option>PUT</option><option>PATCH</option><option>DELETE</option></select></label>
+              <label>URL<input id="add-endpoint" required placeholder="https://crm.example.com/customers/{customer_id}/notes"></label>
+            </div>
+            <div class="wide field-group">
+              <span class="group-title">Arguments</span>
+              <div id="add-args" class="field-rows"></div>
+              <button type="button" id="add-arg" class="ghost small">Add an argument</button>
+            </div>
+
+            <h3>What it returns</h3>
+            <div class="wide field-group">
+              <span class="muted small">List the fields you rely on. Atlas checks each result against them, and the planner uses them to connect steps.</span>
+              <div id="add-outs" class="field-rows"></div>
+              <button type="button" id="add-out" class="ghost small">Add a field</button>
+            </div>
+
+            <details class="disclosure wide">
+              <summary>More options</summary>
+              <div class="form-grid">
+                <label>Risk<select id="add-risk">
+                  <option value="">Let Atlas decide</option><option value="read">Reads</option><option value="write">Changes</option>
+                  <option value="send">Sends</option><option value="destructive">Deletes</option><option value="financial">Payments</option>
+                </select></label>
+                <label>Timeout (seconds)<input id="add-timeout" type="number" min="1" max="300" value="20"></label>
+                <label>Connection (optional)<input id="add-auth" placeholder="crm" title="The name of a saved connection; its key is sent with each call"></label>
+                <label>Send the key in this header (optional)<input id="add-header" placeholder="X-Api-Key (default: Authorization: Bearer)"></label>
+                <label>Undo tool (optional)<input id="add-undo" placeholder="delete_note" title="Another tool of this app, added first"></label>
+                <label>Undo arguments (JSON)<input id="add-undo-args" class="mono" placeholder='{"note_id": "${output.note_id}"}'></label>
+                <label class="check wide"><input id="add-idempotent" type="checkbox"> Safe to call twice (it may retry after a timeout)</label>
+                <label class="check wide" id="add-shared-wrap" hidden><input id="add-shared" type="checkbox"> Everyone gets this tool, each with their own connection</label>
+              </div>
+            </details>
+            <details class="disclosure wide" id="add-json-wrap">
+              <summary>Paste a contract as JSON</summary>
+              <textarea id="add-json" class="mono" rows="10" placeholder='{"app": "crm", "name": "add_note", ...}'></textarea>
+              <span class="muted small">While this has text in it, it's used instead of the form.</span>
+            </details>
+          </form>
+
+          <aside class="panel preview" aria-live="polite">
+            <h3>Preview</h3>
+            <div id="add-preview"><p class="muted small">Fill in the app, name, description and URL to see how Atlas would treat this tool.</p></div>
+            <div class="row"><button id="add-save" type="button" disabled>Add to registry</button><button id="add-clear" type="button" class="ghost">Clear</button></div>
+          </aside>
+        </div>
+      </div>
     </section>
 
     <!-- Library -->

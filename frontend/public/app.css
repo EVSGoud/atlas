@@ -148,6 +148,46 @@ details.disclosure[open] > summary { margin-bottom: 4px; }
 .tool-row:last-child { border-bottom: 0; }
 .tool-row .meta { display: grid; gap: 2px; }
 
+/* tools: tabs, registry, add a tool */
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--rule); overflow-x: auto; }
+.tabs button { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--muted); padding: 8px 12px;
+               margin-bottom: -1px; white-space: nowrap; }
+.tabs button:hover { color: var(--ink); filter: none; }
+.tabs button.active { color: var(--accent); border-bottom-color: var(--accent); }
+.pane { display: grid; gap: 18px; min-width: 0; }
+.filters { display: grid; grid-template-columns: minmax(0, 1fr) repeat(2, minmax(0, 190px)) auto; gap: 10px; align-items: center; }
+.panel.flush { padding: 4px 8px; }
+#reg-rows tr { cursor: pointer; transition: background .15s; }
+#reg-rows tr:hover { background: var(--hover); }
+#reg-rows tr.active { background: var(--accent-soft); }
+#reg-rows tr:last-child td { border-bottom: 0; }
+.reg-tool { display: flex; gap: 10px; align-items: center; min-width: 220px; }
+.reg-tool .meta { display: grid; min-width: 0; }
+.reg-tool button.link { color: var(--ink); font-weight: 600; text-align: left; }
+.reg-tool .mono { color: var(--muted); font-size: 12px; word-break: break-all; }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px 20px; margin: 0; }
+.facts div { min-width: 0; }
+.facts dt { font-size: 12.5px; color: var(--muted); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+.add-tool { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(280px, 1fr); gap: 18px; align-items: start; }
+.preview { position: sticky; top: 20px; }
+.preview-tool { display: flex; gap: 10px; align-items: center; }
+.preview-tool .meta { display: grid; min-width: 0; flex: 1; }
+.preview-tool .mono { color: var(--muted); overflow-wrap: anywhere; }
+.preview-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13.5px; }
+.preview-list li { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 8px; align-items: start; overflow-wrap: anywhere; }
+.preview-list .icon { width: 16px; height: 16px; margin-top: 2px; }
+.preview-list .good { color: var(--good); } .preview-list .warn { color: var(--warn); } .preview-list .bad { color: var(--bad); }
+#add-preview { display: grid; gap: 10px; }
+.call-line { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 10px; }
+.field-group { display: grid; gap: 8px; justify-items: start; }
+.field-group > * { max-width: 100%; }
+.group-title { font-size: 13px; color: var(--muted); font-weight: 500; }
+.field-rows { display: grid; gap: 6px; width: 100%; }
+.field-rows:empty { display: none; }
+.field-row { display: grid; grid-template-columns: minmax(0, 1fr) 110px auto auto; gap: 8px; align-items: center; }
+.field-row label.check { font-size: 13px; }
+
 /* chat */
 .chat-view { min-height: calc(100vh - 76px); grid-template-rows: auto 1fr auto; }
 .hero { display: grid; justify-items: center; text-align: center; gap: 8px; padding: 48px 16px 16px; align-self: center; }
@@ -222,7 +262,15 @@ fieldset.kinds legend { padding: 0 0 4px; }
 .wiz-steps li { font: 500 12px var(--body); color: var(--muted); padding: 3px 11px; border-radius: 999px; background: var(--chip); }
 .wiz-steps li.active { color: var(--accent); background: var(--accent-soft); }
 
+@media (max-width: 900px) {
+  .add-tool { grid-template-columns: minmax(0, 1fr); }
+  .preview { position: static; }
+  .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .filters #reg-q { grid-column: 1 / -1; }
+}
 @media (max-width: 760px) {
+  .reg-tool { min-width: 0; }
+  #tools-pane-registry th:nth-child(2), #reg-rows td:nth-child(2), #tools-pane-registry th:nth-child(n+4), #reg-rows td:nth-child(n+4) { display: none; }
   .shell { grid-template-columns: 1fr; }
   .nav { height: auto; flex-direction: row; flex-wrap: wrap; padding: 8px 10px; border-right: 0;
          border-bottom: 1px solid var(--rule); z-index: 5; gap: 4px; }

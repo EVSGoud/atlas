@@ -6,6 +6,7 @@ to 127.0.0.1), so it also refuses requests whose Host isn't this computer (DNS r
 other sites' pages (Origin), on top of needing a token."""
 from __future__ import annotations
 
+import asyncio
 import mimetypes
 import uuid
 from collections.abc import AsyncIterator
@@ -22,6 +23,7 @@ from atlas.api.v1 import auth, chat, connections, library, models, policies, set
 from atlas.container import Container
 from atlas.core.errors import AppError
 from atlas.core.logging import request_id
+from atlas.infra.queue.jobs import InProcessQueue
 from atlas.infra.ratelimit import RedisRateLimiter
 
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
@@ -39,9 +41,14 @@ def _hostname(value: str) -> str:
 def create_app(c: Container, *, limiter: RateLimiter | None = None, run_startup: bool = True) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        sweeper = None
         if run_startup:
             await c.startup()
+            if isinstance(c.queue, InProcessQueue):      # cloud workers sweep on a schedule instead
+                sweeper = asyncio.create_task(c.assistant.keep_sweeping())
         yield
+        if sweeper:
+            sweeper.cancel()
         await c.shutdown()
         if isinstance(app.state.limiter, RedisRateLimiter):
             await app.state.limiter.close()

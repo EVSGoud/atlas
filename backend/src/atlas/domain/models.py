@@ -75,7 +75,7 @@ class ToolCard(BaseModel):
     risk: Risk = Risk.READ
     owner: str = "system"                        # "system" or a user_id
     enabled: bool = True
-    source: Literal["native", "mcp", "openapi", "catalog"] = "native"
+    source: Literal["native", "mcp", "openapi", "catalog", "contract"] = "native"
     server_id: str | None = None
     version: int = 1
     binding: Binding
@@ -98,6 +98,26 @@ class ToolCard(BaseModel):
             "description": self.enriched_description or self.description,
             "input_schema": self.input_schema,
         }
+
+
+class ToolContract(BaseModel):
+    """What a tool says about itself to join the registry. See docs/TOOL_CONTRACT.md."""
+    app: str = Field(pattern=r"^[a-z][a-z0-9_]{1,31}$")
+    name: str = Field(pattern=r"^[a-z][a-z0-9_]{1,63}$")
+    description: str = Field(min_length=10, max_length=1500)
+    endpoint: str = Field(max_length=500)       # {placeholders} are filled from arguments of the same name
+    method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"] = "POST"
+    input_schema: dict[str, Any] = Field(default_factory=lambda: {"type": "object", "properties": {}})
+    output_schema: dict[str, Any] | None = None
+    risk: Risk | None = None                    # may raise Atlas's own reading; only an admin may lower it
+    idempotent: bool = False                    # calling it twice does no harm, so it may retry
+    timeout_s: float = Field(default=20.0, gt=0, le=300)
+    undo_tool: str | None = None                # another tool of this app, registered first
+    undo_args: dict[str, Any] = Field(default_factory=dict)    # templates: ${output.x}, ${args.y}
+    auth_ref: str | None = Field(default=None, max_length=100)
+    auth_scheme: dict[str, Any] | None = None
+    capabilities: list[str] = Field(default_factory=list, max_length=6)
+    example_queries: list[str] = Field(default_factory=list, max_length=10)
 
 
 class ToolResult(BaseModel):

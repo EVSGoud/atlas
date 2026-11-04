@@ -51,7 +51,7 @@ async def get_run(run_id: str, p: Principal = Depends(scoped("runs")), c: Contai
     return await c.assistant.view(p, run_id)
 
 
-SETTLED = {"done", "failed", "cancelled", "out_of_scope", "refused"}
+SETTLED = {"done", "failed", "cancelled", "out_of_scope", "refused", "expired"}
 
 
 @router.get("/runs/{run_id}/events")

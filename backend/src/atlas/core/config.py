@@ -85,7 +85,9 @@ class Settings(BaseSettings):
     tool_budget: int = 12
     max_llm_calls_per_run: int = 10
     max_tool_calls_per_run: int = 60
-    run_timeout_s: float = 300.0
+    run_timeout_s: float = 600.0                 # working time for a whole run; pauses don't count
+    approval_ttl_s: int = 24 * 3600              # a paused run stops if nobody answers within this
+    question_ttl_s: int = 7 * 24 * 3600          # the same for questions and app sign-ins
     chat_rate_per_min: float = 30.0
 
     plugins: list[str] = Field(default_factory=list)   # modules registering native tools

@@ -104,6 +104,31 @@ def test_desktop_app_end_to_end(server, page):
     logos = page.eval_on_selector_all("img.tile", "imgs => imgs.map(i => i.complete && i.naturalWidth > 0)")
     assert all(logos)                                                # any brand logos served (type, CSP) and drawn
 
+    page.click("[data-tab=add]")                                     # a tool, from the form to the registry
+    page.fill("#add-app", "crm")
+    page.fill("#add-name", "add_note")
+    page.fill("#add-description", "Add a note to a customer record.")
+    page.fill("#add-endpoint", "https://crm.example.com/customers/{customer_id}/notes")
+    page.wait_for_selector("#add-preview .preview-tool")
+    assert "customer_id in the URL" in page.inner_text("#add-preview")
+    page.fill("#add-endpoint", "ftp://crm.example.com/notes")        # a refusal blocks saving
+    page.wait_for_selector("#add-preview .bad")
+    assert page.is_disabled("#add-save")
+    page.fill("#add-endpoint", "https://crm.example.com/customers/{customer_id}/notes")
+    page.wait_for_selector("#add-save:not([disabled])")
+    page.click("#add-save")
+    page.wait_for_selector("#reg-detail:not([hidden])")
+    assert "crm__add_note" in page.inner_text("#reg-detail") and "crm__add_note" in page.inner_text("#reg-rows tr.active")
+    page.fill("#reg-q", "add_note")
+    page.wait_for_selector("#reg-shown:has-text('of 1')")
+    page.click("#reg-detail button:has-text('Edit')")                # opens as its contract, and says it replaces itself
+    page.wait_for_selector("#add-preview:has-text('replaces a tool')")
+    page.click("[data-tab=registry]")
+    page.once("dialog", lambda d: d.accept())
+    page.click("#reg-detail button:has-text('Remove')")
+    page.wait_for_selector("#reg-rows:has-text('Nothing matches')")
+    page.click("[data-tab=apps]")
+
     page.click("a[data-view=library]")                              # without the library extra it explains why
     page.wait_for_selector("#lib-job .pill")
     only(page, "library")

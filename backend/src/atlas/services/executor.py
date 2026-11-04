@@ -14,7 +14,8 @@ import hashlib
 import json
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -27,18 +28,22 @@ from atlas.domain.tool_args import check_args
 from atlas.domain.validate import ancestors, validate
 from atlas.infra.adapters.base import Adapter, CallContext, NotConnected, Vault
 from atlas.infra.llm.base import LLM, LLMError, dumps
-from atlas.infra.llm.prompts import JUDGMENT_SCHEMA, JUDGMENT_SYSTEM
-from atlas.services.reactive import check_expected, check_postconditions, classify, repair
+from atlas.infra.llm.prompts import ANSWER_SCHEMA, ANSWER_SYSTEM, JUDGMENT_SCHEMA, JUDGMENT_SYSTEM
+from atlas.services.reactive import check_expected, check_postconditions, classify, repair, soft_error
 from atlas.services.search.router import ToolRouter
 
 DONE_STATES = {"done", "skipped"}
+MAX_PATCH_NODES = 3
+MAX_ANSWER_CHARS = 24_000      # results the final answer reads; the latest steps come first
+UNSURE = "it may already have happened, so check before running it again"
 
 
 @dataclass
 class Budget:
     max_tool_calls: int = 60
     max_llm_calls: int = 10
-    max_seconds: float = 300.0
+    max_seconds: float = 600.0      # working time across the whole run; pauses don't count
+    max_parallel: int = 5
 
 
 @dataclass
@@ -60,6 +65,7 @@ class RunContext:
     adapters: dict[str, Adapter]
     vault: Vault
     on_tool_result: Callable[[str, bool], None] | None = None
+    checkpoint: Callable[[Run], Awaitable[None]] | None = None    # saves the run; see AssistantService._checkpointer
 
 
 class _Pause(Exception):
@@ -79,6 +85,8 @@ class Run:
     partial: dict[str, dict[str, dict]] = field(default_factory=dict)   # foreach node -> branch -> record
     approved: set[str] = field(default_factory=set)             # approval steps you answered
     approved_calls: dict[str, str] = field(default_factory=dict)  # step key -> fingerprint of the exact call you saw
+    inflight: dict[str, str] = field(default_factory=dict)      # step key -> tool: side effects under way right now
+    interrupted: dict[str, str] = field(default_factory=dict)   # the same, left over from a crash: asks before running
     pending: Pending | None = None
     journal: Journal = field(default_factory=Journal)
     trace: list[dict[str, Any]] = field(default_factory=list)
@@ -86,9 +94,14 @@ class Run:
     tool_calls: int = 0
     llm_calls: int = 0
     started: float = field(default_factory=time.time)
+    worked: float = 0.0             # seconds spent working, across resumes
+    recoveries: int = 0             # times this run was picked up after a crash
     reply: str = ""
     memory: dict[str, Any] = field(default_factory=dict)
     ctx: RunContext | None = field(default=None, repr=False, compare=False)
+    unsaved: bool = field(default=False, repr=False, compare=False)
+    slots: asyncio.Semaphore | None = field(default=None, repr=False, compare=False)
+    writes: dict[str, asyncio.Lock] = field(default_factory=dict, repr=False, compare=False)
 
     def event(self, name: str, **data: Any) -> None:
         self.trace.append({"t": round(time.time() - self.started, 3), "event": name, **data})
@@ -105,7 +118,8 @@ class Run:
             "principal": self.principal.model_dump(), "plan": self.plan.model_dump(mode="json"),
             "session_id": self.session_id, "id": self.id, "status": self.status, "state": self.state,
             "outputs": self.outputs, "partial": self.partial, "approved": sorted(self.approved),
-            "approved_calls": self.approved_calls,
+            "approved_calls": self.approved_calls, "inflight": self.inflight, "interrupted": self.interrupted,
+            "worked": self.worked, "recoveries": self.recoveries,
             "pending": None if not self.pending else {"kind": self.pending.kind, "node": self.pending.node,
                                                       "payload": self.pending.payload},
             "journal": [dataclasses.asdict(e) for e in self.journal.entries],
@@ -119,6 +133,8 @@ class Run:
                   session_id=d["session_id"], id=d["id"])
         run.status, run.state, run.outputs, run.partial = d["status"], d["state"], d["outputs"], d["partial"]
         run.approved, run.approved_calls = set(d["approved"]), d.get("approved_calls", {})
+        run.inflight, run.interrupted = d.get("inflight", {}), d.get("interrupted", {})
+        run.worked, run.recoveries = d.get("worked", 0.0), d.get("recoveries", 0)
         run.pending = Pending(**d["pending"]) if d["pending"] else None
         run.journal = Journal([JournalEntry(**{**e, "saga": SagaType(e["saga"])}) for e in d["journal"]])
         run.trace, run.notes, run.tool_calls, run.llm_calls = d["trace"], d["notes"], d["tool_calls"], d["llm_calls"]
@@ -176,21 +192,24 @@ class Executor:
             run.status, run.pending = "waiting", self._connect(run, "plan", missing)
             run.event("paused", kind="connect", node="plan", apps=missing)
             return run
-        t0 = time.time()
         while run.status == "running":
-            if time.time() - t0 > self.budget.max_seconds:
+            if run.worked > self.budget.max_seconds:
                 return self._fail(run, "time budget exceeded")
             ready = [n for n in run.plan.nodes if run.state[n.id] == "pending"
                      and all(run.state[d] in DONE_STATES for d in n.deps)]
             if not ready:
                 if all(s in DONE_STATES for s in run.state.values()):
-                    return self._finish(run)
+                    return await self._finish(run)
                 return self._fail(run, "no runnable steps left")
+            if self._skip_blocked(run, ready):
+                continue
             work = [n for n in ready if n.type is not NodeType.APPROVAL]
             if not work:
                 self._pause_for_approval(run, ready[0])
                 return run
+            t0 = time.time()
             results = await asyncio.gather(*(self._run_node(run, n) for n in work), return_exceptions=True)
+            run.worked += time.time() - t0
             pauses = [r.pending for r in results if isinstance(r, _Pause)]
             connects = [p for p in pauses if p.kind == "connect"]
             if len(connects) > 1:          # parallel steps needing different apps: ask for all of them at once
@@ -204,7 +223,37 @@ class Executor:
                 elif isinstance(res, Exception):
                     run.state[n.id] = "failed"
                     return self._fail(run, f"{n.id}: {type(res).__name__}: {res}")
+            if run.status == "running":    # a pause is saved by whoever asked to advance, after it's complete
+                await self._save(run)
         return run
+
+    async def recover(self, run: Run, ctx: RunContext) -> Run:
+        """Continue after Atlas stopped mid-run. Finished steps stay finished and reads run again. A call with side
+        effects that was under way may or may not have happened, so it comes back to the user, whatever they
+        approved before."""
+        run.ctx = ctx
+        run.interrupted.update(run.inflight)
+        for key in run.interrupted:
+            run.approved_calls.pop(key, None)
+        run.inflight = {}
+        run.event("recovered", interrupted=sorted(run.interrupted))
+        return await self.advance(run)
+
+    @staticmethod
+    async def _save(run: Run) -> None:
+        run.unsaved = False
+        if run.c.checkpoint:
+            await run.c.checkpoint(run)
+
+    def _skip_blocked(self, run: Run, ready: list[PlanNode]) -> bool:
+        """Steps that need the result of a skipped step can't run; they're skipped too, and the rest carries on."""
+        skipped = {i for i, s in run.state.items() if s == "skipped"}
+        blocked = [n for n in ready if refs_in([n.args, n.foreach]) & skipped]
+        for n in blocked:
+            run.state[n.id], run.outputs[n.id] = "skipped", None
+            run.notes.append(f"{n.id}: skipped, it needs a step that was skipped")
+            run.event("node_skipped", node=n.id)
+        return bool(blocked)
 
     def _missing_connections(self, run: Run) -> list[str]:
         missing: set[str] = set()
@@ -223,6 +272,7 @@ class Executor:
         run.ctx = ctx
         if not run.pending or run.pending.kind != "approval":
             raise ValueError("run is not waiting for approval")
+        run.status = "running"         # the pause stays until this is done, so a crash puts the question back
         node = run.pending.node
         step = run.pending.payload.get("step")
         run.event("approval_decision", node=node, reject=reject_branches or [], cancel=cancel)
@@ -264,16 +314,15 @@ class Executor:
         return await self.advance(run)
 
     async def answer(self, run: Run, ctx: RunContext, text: str) -> Run:
-        """Answer a pending question: the paused item is skipped with the user's note."""
+        """Answer a pending question: the paused item is skipped with the user's note. After a sign-in it runs again."""
         run.ctx = ctx
         if not run.pending or run.pending.kind not in ("question", "connect"):
             raise ValueError("run is not waiting for an answer")
         p = run.pending
-        if p.kind == "question" and p.payload.get("branch"):
-            rec = run.partial.setdefault(p.node, {}).setdefault(p.payload["branch"], {
-                "branch": p.payload["branch"], "ctx": p.payload.get("ctx", {}), "result": None})
-            rec.update(status="skipped", note=f"user: {text}")
-        run.notes.append(f"You said: {text}")
+        if p.kind == "question":
+            self._skip(run, run.plan.node(p.node), p.payload, f"you said: {text}")
+        else:
+            run.notes.append(f"You said: {text}")
         run.event("user_answer", node=p.node, text=text)
         return await self.advance(run)
 
@@ -295,6 +344,10 @@ class Executor:
             if status != "ok":
                 run.notes.append(f"{node.id}: {note}")
             run.outputs[node.id] = data
+            if status == "skipped" and not node.branch:
+                run.state[node.id] = "skipped"
+                run.event("node_skipped", node=node.id)
+                return await self._flush(run)
             if node.branch and node.item_ctx is not None:
                 rec = {"branch": node.branch, "ctx": {**node.item_ctx, node.id: data},
                        "result": data, "status": "ok" if status == "ok" else status, "note": note}
@@ -305,6 +358,12 @@ class Executor:
                     run.partial.setdefault(node.rejoin, {})[node.branch] = joined
         run.state[node.id] = "done"
         run.event("node_done", node=node.id)
+        await self._flush(run)
+
+    async def _flush(self, run: Run) -> None:
+        """A call with side effects just finished: save it now, so a crash can't lose it (or its undo)."""
+        if run.unsaved:
+            await self._save(run)
 
     def _branches(self, run: Run, node: PlanNode) -> list[tuple[str, dict[str, Any]]]:
         """The (branch, ctx) pairs a foreach node still has to run."""
@@ -336,6 +395,7 @@ class Executor:
                             "status": status, "note": note}
             if note and status != "ok":
                 run.notes.append(f"{node.id} {branch}: {note}")
+            await self._flush(run)
 
         results = await asyncio.gather(*(one(b, c) for b, c in jobs), return_exceptions=True)
         run.outputs[node.id] = list(recs.values())
@@ -349,10 +409,14 @@ class Executor:
         scope = self._scope(run, ctx)
         if node.type is NodeType.JUDGMENT:
             return "ok", await self._judgment(run, node, scope), ""
-        args = resolve(node.args, scope)
         card = run.c.tools.get(node.tool or "")
         if card is None:
             return "skipped", None, f"tool {node.tool} disappeared from the catalog"
+        try:
+            args = resolve(node.args, scope)
+        except RefError as e:          # an earlier step didn't return what this one expected: repair works out what to do
+            known = {k: v for k, v in node.args.items() if not refs_in(v)}
+            return await self._react(run, node, card, known, branch, ctx, "bad_ref", str(e))
         outcome, data = await self._invoke(run, node, card, args, branch, ctx)
         if outcome == "ok":
             return "ok", data, ""
@@ -375,9 +439,12 @@ class Executor:
         if decision.effect is Effect.DENY:
             run.event("policy_denied", node=node.id, tool=card.name, reasons=decision.reasons)
             return "denied", decision.reasons
-        why = decision.reasons[-1] if decision.effect is Effect.ASK else self._outbound(run, node, card, args)
-        if why and run.approved_calls.get(_step_key(node, branch)) != _fingerprint(card.name, args):
+        key = _step_key(node, branch)
+        why = (UNSURE if key in run.interrupted else
+               decision.reasons[-1] if decision.effect is Effect.ASK else self._outbound(run, node, card, args))
+        if why and run.approved_calls.get(key) != _fingerprint(card.name, args):
             raise _Pause(self._step_approval(node, card, args, branch, ctx, why))    # you see this very call
+        run.interrupted.pop(key, None)
         # ---- backup (before-image) ----
         backup = None
         saga = b.saga
@@ -389,15 +456,24 @@ class Executor:
                     return "backup_failed", bres.error
                 backup = bres.data
         # ---- call with retries for transient errors ----
+        repeatable = _repeatable(card)
+        if not repeatable:             # on record before it starts: a crash from here on leaves a question, not a guess
+            run.inflight[key] = card.name
+            await self._save(run)
         attempt = 0
         while True:
             res = await self._call(run, card, args, step=True)
+            if res.ok and b.kind != "native" and (problem := soft_error(res.data)):
+                res = ToolResult(ok=False, error=problem, status=res.status)
             outcome = classify(res.status, res.ok)
-            if outcome != "transient" or attempt >= b.max_retries:
+            if outcome != "transient" or attempt >= b.max_retries or not (repeatable or res.status == 429):
                 break
             attempt += 1
             run.event("retry", node=node.id, branch=branch, attempt=attempt, status=res.status)
             await asyncio.sleep(self.retry_delay * (2 ** (attempt - 1)))
+        if not repeatable:
+            run.inflight.pop(key, None)
+            run.unsaved = True
         if run.c.on_tool_result:
             run.c.on_tool_result(card.name, res.ok)
         if not res.ok:
@@ -428,9 +504,12 @@ class Executor:
         run.tool_calls += 1
         adapter = run.c.adapters[card.binding.kind]
         ref = card.binding.auth_ref
+        run.slots = run.slots or asyncio.Semaphore(self.budget.max_parallel)
+        one_at_a_time = nullcontext() if card.risk is Risk.READ else run.writes.setdefault(card.app, asyncio.Lock())
         try:
-            res = await asyncio.wait_for(adapter.call(card, args, CallContext(principal=run.principal, vault=run.c.vault)),
-                                         timeout=card.binding.timeout_s)
+            async with one_at_a_time, run.slots:
+                res = await asyncio.wait_for(adapter.call(card, args, CallContext(principal=run.principal, vault=run.c.vault)),
+                                             timeout=card.binding.timeout_s)
         except NotConnected as e:
             raise _Pause(self._connect(run, card.name, [e.auth_ref],
                                        "" if e.reason == "not connected" else e.reason)) from e
@@ -462,6 +541,8 @@ class Executor:
                 "question": f"{card.name} isn't permitted here ({'; '.join(data)}). Skip this step?"}))
         if outcome == "budget":
             return "skipped", None, "budget exhausted"
+        if outcome == "transient" and not _repeatable(card):     # no answer says nothing about whether it happened
+            raise _Pause(self._step_approval(node, card, args, branch, ctx, UNSURE))
         # 2. pre-planned contingencies: zero LLM calls
         for c in node.contingencies:
             if c.on == outcome:
@@ -516,6 +597,10 @@ class Executor:
                raw_nodes: list[dict[str, Any]]) -> tuple[bool, str]:
         """Splice replacement nodes for one branch. Blast radius: they depend on the failed
         node, run once for this branch, and may not touch other nodes."""
+        if "~" in failed.id:
+            return False, "a patch can't be patched"
+        if len(raw_nodes) > MAX_PATCH_NODES:
+            return False, f"a patch can add at most {MAX_PATCH_NODES} steps"
         prefix = f"{failed.id}~{(branch or 'x').replace('[', '_').replace(']', '')}"
         id_map = {n.get("id", f"p{i}"): f"{prefix}.{n.get('id', f'p{i}')}" for i, n in enumerate(raw_nodes)}
         new_nodes: list[PlanNode] = []
@@ -618,7 +703,7 @@ class Executor:
             if not node.foreach:       # a single-branch node is finished by this
                 run.outputs[node.id], run.state[node.id] = [rec], "done"
         else:
-            run.outputs[node.id], run.state[node.id] = None, "done"
+            run.outputs[node.id], run.state[node.id] = None, "skipped"
 
     @staticmethod
     def _step_approval(node: PlanNode, card: ToolCard, args: dict[str, Any], branch: str | None,
@@ -675,6 +760,7 @@ class Executor:
             e.note = reason
             report.append(f"{'undid' if ok else 'FAILED to undo'} {e.tool} ({e.branch or e.node})")
             run.event("compensate", entry=e.id, tool=e.tool, compensate=card.name, ok=ok, reason=reason)
+            await self._save(run)      # a crash must not undo this twice
         return report
 
     # ================================================================ helpers
@@ -684,9 +770,9 @@ class Executor:
             scope["item"] = ctx
         return scope
 
-    def _finish(self, run: Run) -> Run:
+    async def _finish(self, run: Run) -> Run:
         run.status = "done"
-        run.reply = self._summary(run)
+        run.reply = self._summary(run, answer=await self._answer(run))
         run.event("run_done", tool_calls=run.tool_calls, llm_calls=run.llm_calls)
         return run
 
@@ -697,10 +783,32 @@ class Executor:
         run.event("run_failed", reason=reason)
         return run
 
-    def _summary(self, run: Run, cancelled: bool = False) -> str:
+    async def _answer(self, run: Run) -> str:
+        """What the user asked for, in words, from the results. "" when there's nothing to go on, and the summary
+        stands alone."""
+        results: list[str] = []
+        for n in reversed(run.plan.nodes):
+            if n.type is NodeType.APPROVAL or run.outputs.get(n.id) is None:
+                continue
+            text = for_model(n.tool or n.id, run.outputs[n.id])
+            if sum(map(len, results)) + len(text) > MAX_ANSWER_CHARS:
+                break
+            results.insert(0, text)
+        if not results or run.llm_calls >= self.budget.max_llm_calls:
+            return ""
+        user = f"Request: {run.plan.goal}\nNotes: {dumps(run.notes)}\n\nResults:\n" + "\n".join(results)
+        try:
+            out = await run.c.llm.json(purpose="answer", system=ANSWER_SYSTEM, user=user, schema=ANSWER_SCHEMA)
+        except LLMError as e:
+            run.event("answer_failed", error=str(e)[:200])
+            return ""
+        run.llm_calls += 1
+        return str(out.get("reply") or "").strip()
+
+    def _summary(self, run: Run, cancelled: bool = False, answer: str = "") -> str:
         done = [e for e in run.journal.entries if e.status in ("done", "irreversible")]
         undone = [e for e in run.journal.entries if e.status == "compensated"]
-        lines = ["Cancelled." if cancelled else "Done."]
+        lines = ["Cancelled." if cancelled else answer or "Done."]
         if done:
             lines.append("Changes made: " + ", ".join(f"{e.tool} ({e.branch or e.node})" for e in done) + ".")
         if undone:
@@ -715,6 +823,12 @@ def _merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
     for k, v in patch.items():
         out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
     return out
+
+
+def _repeatable(card: ToolCard) -> bool:
+    """Running this twice does no harm, so a retry or a crash needs no thought."""
+    b = card.binding
+    return card.risk is Risk.READ or b.idempotent or b.saga.type is SagaType.RETRIABLE
 
 
 def _step_key(node: PlanNode, branch: str | None) -> str:

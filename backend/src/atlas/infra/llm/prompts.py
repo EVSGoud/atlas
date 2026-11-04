@@ -15,6 +15,7 @@ PLANNER_SYSTEM = HIERARCHY + (
     "'approval' (pause for the user before irreversible actions).\n"
     "Guidelines:\n"
     "- Use capabilities from the menu only, in plain words; tools are chosen later.\n"
+    "- The menu shows each capability's arguments (* = required) and what it returns. Use those exact names.\n"
     "- Reference earlier outputs with ${node_id.field}; inside a foreach node use ${item} / ${item.field}.\n"
     "- Steps without dependencies run in parallel; only add deps that are real.\n"
     "- Put reversible work first, then an approval node, then irreversible sends.\n"
@@ -59,6 +60,13 @@ JUDGMENT_SYSTEM = HIERARCHY + (
     "Return a JSON object with the fields the step needs."
 )
 JUDGMENT_SCHEMA = {"type": "object", "properties": {}}
+
+ANSWER_SYSTEM = HIERARCHY + (
+    "A plan has finished. Tell the user what they asked for, using only the results given. Be direct and brief: "
+    "the answer first, in plain words. If a step was skipped or something is missing, say so. Never claim "
+    "something happened unless the results show it."
+)
+ANSWER_SCHEMA = {"type": "object", "required": ["reply"], "properties": {"reply": {"type": "string"}}}
 
 REPAIR_SYSTEM = HIERARCHY + (
     "A step in a running plan produced an unexpected result. You may only act within this step "

@@ -72,6 +72,16 @@ class Planner:
                     menu.append(cap)
         return menu[: self.menu_size * 2]
 
+    def menu(self, cards: list[ToolCard]) -> list[str]:
+        """The capabilities with what the planner needs to wire steps together: arguments in, fields out."""
+        known = self.capabilities(cards)
+        lines: dict[str, str] = {}
+        for c in cards:
+            for cap in (c.capabilities or [c.description]):
+                if cap in known and cap not in lines:
+                    lines[cap] = cap + _signature(c)
+        return list(lines.values())
+
     async def capability_menu(self, ctx: RunContext, request: str, loaded: list[str] | None = None) -> list[str]:
         return self.capabilities(await self.menu_cards(ctx, request, loaded))
 
@@ -141,6 +151,16 @@ class Planner:
 
     def _prompt(self, request: str, cards: list[ToolCard], memory: dict[str, Any] | None, errors: list[str]) -> str:
         return (f"<user_data>\n{request}\n</user_data>\n\n"
-                "Capability menu:\n" + "\n".join(f"- {m}" for m in self.capabilities(cards)) +
+                "Capability menu:\n" + "\n".join(f"- {m}" for m in self.menu(cards)) +
                 (f"\n\nKnown facts about the user:\n{dumps(memory)}" if memory else "") +
                 ("\n\nYour previous plan had errors, fix them:\n" + "\n".join(errors) if errors else ""))
+
+
+def _signature(card: ToolCard) -> str:
+    schema = card.input_schema or {}
+    required = set(schema.get("required") or [])
+    args = [f"{k}*" if k in required else k for k in schema.get("properties") or {}]
+    shape = card.binding.expected_output or {}
+    returns = list(shape.get("properties") or shape.get("required") or [])
+    return ((f" (args: {', '.join(args)})" if args else "") +
+            (f" -> {', '.join(returns)}" if returns else ""))

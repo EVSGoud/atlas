@@ -43,6 +43,11 @@ async def mcp_session(url: str, headers: dict[str, str] | None = None) -> AsyncI
                 yield session
 
 
+def _hints(tool: Any) -> dict[str, Any]:
+    dump = getattr(getattr(tool, "annotations", None), "model_dump", None)
+    return dump(by_alias=True, exclude_none=True) if dump else {}
+
+
 class McpAdapter:
     """Built per request with only the caller's servers, so a user's tools can never be
     routed to another user's server."""
@@ -58,7 +63,9 @@ class McpAdapter:
         async with mcp_session(srv.url, headers) as session:
             res = await session.list_tools()
             return [{"name": t.name, "description": t.description or "",
-                     "inputSchema": getattr(t, "inputSchema", None) or getattr(t, "input_schema", {})}
+                     "inputSchema": getattr(t, "inputSchema", None) or getattr(t, "input_schema", {}),
+                     "outputSchema": getattr(t, "outputSchema", None) or getattr(t, "output_schema", None),
+                     "annotations": _hints(t)}
                     for t in res.tools]
 
     async def call(self, card: ToolCard, args: dict[str, Any], ctx: CallContext) -> ToolResult:

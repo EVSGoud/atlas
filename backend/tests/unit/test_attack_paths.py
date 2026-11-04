@@ -15,6 +15,7 @@ from atlas.domain.models import Binding, Plan, PlanNode, Principal, Risk, ToolCa
 from atlas.domain.policy import PolicyEngine
 from atlas.infra.adapters.base import UserVault
 from atlas.infra.adapters.native import NativeAdapter, NativeRegistry, ToolError
+from atlas.infra.llm.base import ScriptedLLM
 from atlas.plugins import laptop
 from atlas.services.executor import Executor, RunContext, _Pause
 from atlas.services.onboarding import cards_from_mcp, infer_risk
@@ -43,7 +44,7 @@ TOOLS = [card("files__read", "native", Risk.READ), card("mail__list", "http", Ri
 
 def ctx(tools: list[ToolCard] | None = None, adapters: dict[str, Any] | None = None) -> RunContext:
     return RunContext(principal=ME, tools=ToolSet("u1", tools or TOOLS), router=cast(Any, None), policy=PolicyEngine(),
-                      llm=cast(Any, None), adapters=adapters or {"native": Fake(), "http": Fake()},
+                      llm=ScriptedLLM({}), adapters=adapters or {"native": Fake(), "http": Fake()},
                       vault=UserVault("u1", {}))
 
 

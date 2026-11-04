@@ -3,14 +3,21 @@
     chat -> (guard input) -> run row "queued" -> job: build user context -> session cache
          -> plan -> execute -> save snapshot (waiting | done | failed)
 
+The snapshot is saved as a run goes, and a call with side effects goes on record before it starts. Running jobs
+keep a heartbeat, so the sweeper can tell a dead worker from a slow one and pick the run up from its last save.
+
 A user context contains only that user's tools, policies, credentials, MCP servers and
 models; the executor never sees anything else.
 """
 from __future__ import annotations
 
+import asyncio
+import time
 import uuid
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from atlas.core.errors import BadRequest, Conflict
@@ -22,7 +29,7 @@ from atlas.infra.adapters.base import UserVault
 from atlas.infra.adapters.http import HttpAdapter
 from atlas.infra.adapters.mcp import McpAdapter, McpServer
 from atlas.infra.adapters.native import NativeAdapter
-from atlas.infra.db.repositories import McpServerRepo, MemoryRepo, RunRepo, SessionRepo
+from atlas.infra.db.repositories import McpServerRepo, MemoryRepo, RunRepo, RunSweep, SessionRepo
 from atlas.infra.llm.base import LLMError
 from atlas.services.executor import Run, RunContext
 from atlas.services.models import UserModels
@@ -33,6 +40,11 @@ if TYPE_CHECKING:
     from atlas.container import Container
 
 log = get_logger("atlas.assistant")
+
+HEARTBEAT_S = 30
+ABANDONED_S = 120              # a run with no heartbeat for this long has lost its worker
+SWEEP_S = 60
+MAX_RECOVERIES = 3             # a run that keeps taking its worker down stops being retried
 
 
 class AssistantService:
@@ -66,7 +78,8 @@ class AssistantService:
         run_id = uuid.uuid4().hex[:16]
         async with self.c.db.session() as s:
             await SessionRepo(s, principal.user_id).get_cache(session_id)       # ownership check
-            await RunRepo(s, principal.user_id).create(run_id, session_id, verdict.text)
+            await RunRepo(s, principal.user_id).create(run_id, session_id, verdict.text,
+                                                       {"principal": principal.model_dump()})
         await self.c.queue.enqueue({"type": "start", "key": run_id, "job_id": f"{run_id}:start",
                                     "run_id": run_id, "principal": principal.model_dump()}, wait=wait)
         return await self.view(principal, run_id)
@@ -85,7 +98,7 @@ class AssistantService:
                 raise Conflict("run is not waiting for approval")
             if action == "answer" and (row.status != "waiting" or pending.get("kind") not in ("question", "connect")):
                 raise Conflict("run is not waiting for an answer")
-            if action == "undo" and row.status not in ("done", "cancelled", "failed"):
+            if action == "undo" and row.status not in ("done", "cancelled", "failed", "expired"):
                 raise Conflict("only finished runs can be undone")
             if action != "undo":
                 row.status = "running"                       # claim it so a double click can't enqueue twice
@@ -112,6 +125,8 @@ class AssistantService:
         if snap.get("pending"):
             p = snap["pending"]
             out["pending"] = {"kind": p["kind"], "node": p["node"], **p["payload"]}
+            if row.status == "waiting":
+                out["pending"]["expires_at"] = row.updated_at + self._pause_limit(p["kind"])
         return out
 
     async def trace(self, principal: Principal, run_id: str) -> list[dict[str, Any]]:
@@ -120,11 +135,23 @@ class AssistantService:
 
     # ================================================================ jobs (worker side)
     async def handle_job(self, job: dict[str, Any]) -> None:
+        beat = asyncio.create_task(self._heartbeat(job["run_id"])) if "run_id" in job else None
         try:
             await self._handle_job(job)
         finally:                       # failed, refused, out of scope: the live view hears about it too
+            if beat:
+                beat.cancel()
             if "run_id" in job:
                 self.c.changes.notify(job["run_id"])
+
+    async def _heartbeat(self, run_id: str) -> None:
+        while True:
+            await asyncio.sleep(HEARTBEAT_S)
+            try:
+                async with self.c.db.session() as s:
+                    await RunSweep(s).touch(run_id)
+            except SQLAlchemyError as e:
+                log.warning("heartbeat for run %s failed: %s", run_id, e)
 
     async def _handle_job(self, job: dict[str, Any]) -> None:
         principal = Principal(**job["principal"])
@@ -132,6 +159,8 @@ class AssistantService:
             try:
                 if job["type"] == "start":
                     await self._start(s, principal, job["run_id"])
+                elif job["type"] == "recover":
+                    await self._recover(s, principal, job["run_id"])
                 elif job["type"] == "index_mcp":
                     await self._index_mcp(s, principal, job["server_id"])
                 else:
@@ -148,15 +177,17 @@ class AssistantService:
 
     async def _start(self, s: AsyncSession, principal: Principal, run_id: str) -> None:
         c, uid = self.c, principal.user_id
-        row = await RunRepo(s, uid).get(run_id)
-        await RunRepo(s, uid).save(run_id, "planning", {})
+        if not await RunRepo(s, uid).claim(run_id, "queued", "planning"):
+            return                     # another job already has it
         await s.commit()
+        row = await RunRepo(s, uid).get(run_id)
         c.changes.notify(run_id)
         cache = SessionToolCache.from_dict(await SessionRepo(s, uid).get_cache(row.session_id),
                                            pinned=list(c.pinned), budget=c.settings.tool_budget)
         models = await c.models.for_user(s, uid)
         ctx = await self.context(s, principal, models, cache)
         cache.next_turn()
+        recoveries = (row.snapshot or {}).get("recoveries", 0)
         fresh = [t.name for t in await ctx.router.search(row.request, k=c.settings.tool_budget)]
         loaded = cache.assemble(fresh)
         used_apps = {t.app for t in (ctx.tools.get(n) for n in cache.usage) if t}
@@ -176,10 +207,11 @@ class AssistantService:
                                                          "errors": e.errors, "loaded_tools": loaded})
             return
         run = c.executor.start(principal, plan, row.session_id, memory, run_id=run_id)
-        run.llm_calls = ctx.llm.calls - llm_before
+        run.llm_calls, run.recoveries = ctx.llm.calls - llm_before, recoveries
         if plan.discovery:
             run.event("discovery", gaps=plan.discovery.get("gaps", []), added=plan.discovery.get("added", []))
             loaded = loaded + [t for t in plan.discovery.get("added", []) if t not in loaded]
+        ctx.checkpoint = self._checkpointer({"loaded_tools": loaded})
         await c.executor.advance(run, ctx)
         await self._save(s, run, ctx, cache, extra={"loaded_tools": loaded})
 
@@ -193,7 +225,11 @@ class AssistantService:
         ctx = await self.context(s, principal, await c.models.for_user(s, uid), cache)
         await s.commit()
         extra: dict[str, Any] = {"loaded_tools": row.snapshot.get("loaded_tools", [])}
-        if action == "approve":
+        ctx.checkpoint = self._checkpointer(extra)
+        if action == "recover":
+            run.recoveries += 1
+            await c.executor.recover(run, ctx)
+        elif action == "approve":
             await c.executor.approve(run, ctx, reject_branches=payload.get("reject_branches") or [],
                                      cancel=bool(payload.get("cancel")), grant=payload.get("grant"))
         elif action == "answer":
@@ -201,6 +237,78 @@ class AssistantService:
         elif action == "undo":
             extra["undo_report"] = await c.executor.undo(run, ctx)
         await self._save(s, run, ctx, cache, extra=extra)
+
+    def _checkpointer(self, extra: dict[str, Any]) -> Callable[[Run], Awaitable[None]]:
+        """Saves a run mid-flight, in its own session: parallel steps can ask at once, and the job's session is theirs."""
+        lock = asyncio.Lock()
+
+        async def save(run: Run) -> None:
+            async with lock, self.c.db.session() as s:
+                await RunRepo(s, run.principal.user_id).save(run.id, run.status, {**run.snapshot(), **extra})
+            self.c.changes.notify(run.id)
+        return save
+
+    # ================================================================ runs nobody is working on
+    def _pause_limit(self, kind: str) -> float:
+        return self.c.settings.approval_ttl_s if kind == "approval" else self.c.settings.question_ttl_s
+
+    async def keep_sweeping(self) -> None:
+        """Local mode, where runs live and die with this process: everything active at startup was cut off."""
+        await self.sweep(abandoned_after=0)
+        while True:
+            await asyncio.sleep(SWEEP_S)
+            await self.sweep()
+
+    async def sweep(self, abandoned_after: float = ABANDONED_S) -> None:
+        try:
+            await self._pick_up_abandoned(abandoned_after)
+            await self._expire_paused()
+        except SQLAlchemyError as e:
+            log.warning("sweep failed: %s", e)
+
+    async def _pick_up_abandoned(self, abandoned_after: float) -> None:
+        async with self.c.db.session() as s:
+            sweep = RunSweep(s)
+            taken = [r for r in await sweep.abandoned(time.time() - abandoned_after) if await sweep.take(r)]
+        for row in taken:
+            principal = (row.snapshot or {}).get("principal") or {"user_id": row.user_id}
+            log.warning("run %s lost its worker while %s: picking it up", row.id, row.status)
+            await self.c.queue.enqueue({"type": "recover", "key": row.id, "job_id": f"{row.id}:recover:{uuid.uuid4().hex[:6]}",
+                                        "run_id": row.id, "principal": principal})
+
+    async def _expire_paused(self) -> None:
+        now = time.time()
+        async with self.c.db.session() as s:
+            sweep = RunSweep(s)
+            for row in await sweep.paused():
+                snap = dict(row.snapshot or {})
+                pending = snap.get("pending") or {}
+                if now - row.updated_at < self._pause_limit(pending.get("kind", "")) or not await sweep.take(row, "expired"):
+                    continue
+                kept = [e for e in snap.get("journal", []) if e.get("status") in ("done", "irreversible")]
+                snap.update(status="expired", pending=None,
+                            reply="This waited too long for an answer, so I stopped." +
+                                  (" What it already changed is still in place, and you can undo it." if kept else ""))
+                await RunRepo(s, row.user_id).save(row.id, "expired", snap)
+                self.c.changes.notify(row.id)
+
+    async def _recover(self, s: AsyncSession, principal: Principal, run_id: str) -> None:
+        uid = principal.user_id
+        row = await RunRepo(s, uid).get(run_id)
+        snap = dict(row.snapshot or {})
+        tries = snap.get("recoveries", 0)
+        if tries >= MAX_RECOVERIES:
+            snap.update(status="failed", reply="This run kept stopping unexpectedly, so I gave up on it.",
+                        errors=["too many restarts"])
+            await RunRepo(s, uid).save(run_id, "failed", snap)
+        elif not snap.get("plan"):                 # nothing has run yet: plan it again
+            await RunRepo(s, uid).save(run_id, "queued", {**snap, "recoveries": tries + 1})
+            await s.commit()
+            await self._start(s, principal, run_id)
+        elif snap.get("pending"):                  # your answer never took effect: the question is still open
+            await RunRepo(s, uid).save(run_id, "waiting", {**snap, "status": "waiting"})
+        else:
+            await self._resume(s, principal, run_id, "recover", {})
 
     async def _save(self, s: AsyncSession, run: Run, ctx: RunContext, cache: SessionToolCache,
                     extra: dict[str, Any]) -> None:
