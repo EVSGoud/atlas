@@ -140,6 +140,11 @@ function pendingBox(run) {
     });
     if (!branches.length && (p.items || []).length) checks.innerHTML = `<pre class="mono">${esc(JSON.stringify(p.items, null, 1).slice(0, 800))}</pre>`;
     box.append(checks);
+    for (const c of p.calls || []) {               // the real calls this covers, not just what the plan chose to show
+      const text = JSON.stringify(c.args, null, 1);
+      box.insertAdjacentHTML("beforeend", `<div class="small"><b>${esc(toolLabel(c.tool))}</b> <span class="muted">${esc(appName(c.tool.split("__")[0]))}</span></div>
+        <pre class="mono">${esc(text.slice(0, 2000))}${text.length > 2000 ? "\n… (shortened)" : ""}</pre>`);
+    }
     row.append(button("Approve", "", async () => {
       const reject = [...checks.querySelectorAll("input[data-branch]")].filter((c) => !c.checked).map((c) => c.dataset.branch);
       await resume("approve", { reject_branches: reject })();

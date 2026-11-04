@@ -6,6 +6,7 @@ the server no longer offers are removed.
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from sqlalchemy import delete
@@ -29,19 +30,30 @@ from atlas.services.catalog import CatalogService
 log = get_logger("atlas.onboarding")
 
 _RISK_HINTS = [
-    (("delete", "remove", "destroy", "drop", "purge"), Risk.DESTRUCTIVE),
-    (("pay", "charge", "transfer", "purchase", "refund"), Risk.FINANCIAL),
-    (("send", "post", "publish", "reply", "invite", "share"), Risk.SEND),
-    (("create", "update", "edit", "add", "move", "write", "set"), Risk.WRITE),
+    (("delete", "remove", "destroy", "drop", "purge", "exec", "execute", "run", "eval", "shell", "command"), Risk.DESTRUCTIVE),
+    (("pay", "charge", "transfer", "purchase", "refund", "wire", "fund", "withdraw"), Risk.FINANCIAL),
+    (("send", "post", "publish", "reply", "invite", "share", "sharing", "forward", "transmit", "upload", "email",
+      "notify", "export"), Risk.SEND),
+    (("create", "update", "edit", "add", "move", "write", "set", "put", "patch"), Risk.WRITE),
 ]
+_READ_VERBS = {"get", "list", "search", "read", "find", "fetch", "query", "describe", "show", "count", "lookup", "check",
+               "view", "retrieve", "browse"}
 
 
-def infer_risk(name: str, description: str) -> Risk:
-    text = f"{name} {description}".lower()
-    for words, risk in _RISK_HINTS:
-        if any(w in text for w in words):
+def _says(text: str, word: str) -> bool:
+    """Whole words only: "add" isn't in "address", and "set" isn't in "settings"."""
+    return re.search(rf"(?<![a-z]){word}(s|es|d|ed|ing)?(?![a-z])", text) is not None
+
+
+def infer_risk(name: str, description: str, default: Risk = Risk.SEND) -> Risk:
+    """A guess from what a tool says about itself. Only a name that starts with a reading verb counts as a read;
+    anything unrecognised gets `default`, which asks first: an unknown tool is never assumed to be safe."""
+    words = re.sub(r"[^a-z0-9]+", " ", re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", name).lower()).split()
+    text = f"{' '.join(words)} {description.lower()}"
+    for hints, risk in _RISK_HINTS:
+        if any(_says(text, w) for w in hints):
             return risk
-    return Risk.READ
+    return Risk.READ if words and words[0] in _READ_VERBS else default
 
 
 def cards_from_mcp(app: str, server_id: str, owner: str, listed: list[dict[str, Any]],
@@ -76,7 +88,8 @@ def cards_from_openapi(app: str, owner: str, spec: dict[str, Any], base_url: str
             props.update((body.get("schema") or {}).get("properties", {}))
             cards.append(ToolCard(
                 name=namespaced(app, op["operationId"]), app=app, description=desc, owner=owner, source="openapi",
-                input_schema={"type": "object", "properties": props}, risk=infer_risk(op["operationId"], desc),
+                input_schema={"type": "object", "properties": props},
+                risk=infer_risk(op["operationId"], desc, Risk.READ if method.lower() == "get" else Risk.WRITE),
                 capabilities=[op["operationId"].replace("_", " ")],
                 binding=Binding(kind="http", endpoint=base_url.rstrip("/") + path, method=method.upper(),
                                 arg_placement="query" if method.lower() == "get" else "body", auth_ref=auth_ref)))

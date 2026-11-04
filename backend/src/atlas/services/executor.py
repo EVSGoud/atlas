@@ -10,6 +10,8 @@ from __future__ import annotations
 import asyncio
 import copy
 import dataclasses
+import hashlib
+import json
 import time
 import uuid
 from collections.abc import Callable
@@ -75,7 +77,8 @@ class Run:
     state: dict[str, str] = field(default_factory=dict)          # node -> pending|done|skipped|failed
     outputs: dict[str, Any] = field(default_factory=dict)
     partial: dict[str, dict[str, dict]] = field(default_factory=dict)   # foreach node -> branch -> record
-    approved: set[str] = field(default_factory=set)
+    approved: set[str] = field(default_factory=set)             # approval steps you answered
+    approved_calls: dict[str, str] = field(default_factory=dict)  # step key -> fingerprint of the exact call you saw
     pending: Pending | None = None
     journal: Journal = field(default_factory=Journal)
     trace: list[dict[str, Any]] = field(default_factory=list)
@@ -102,6 +105,7 @@ class Run:
             "principal": self.principal.model_dump(), "plan": self.plan.model_dump(mode="json"),
             "session_id": self.session_id, "id": self.id, "status": self.status, "state": self.state,
             "outputs": self.outputs, "partial": self.partial, "approved": sorted(self.approved),
+            "approved_calls": self.approved_calls,
             "pending": None if not self.pending else {"kind": self.pending.kind, "node": self.pending.node,
                                                       "payload": self.pending.payload},
             "journal": [dataclasses.asdict(e) for e in self.journal.entries],
@@ -114,7 +118,7 @@ class Run:
         run = cls(principal=Principal(**d["principal"]), plan=Plan.model_validate(d["plan"]),
                   session_id=d["session_id"], id=d["id"])
         run.status, run.state, run.outputs, run.partial = d["status"], d["state"], d["outputs"], d["partial"]
-        run.approved = set(d["approved"])
+        run.approved, run.approved_calls = set(d["approved"]), d.get("approved_calls", {})
         run.pending = Pending(**d["pending"]) if d["pending"] else None
         run.journal = Journal([JournalEntry(**{**e, "saga": SagaType(e["saga"])}) for e in d["journal"]])
         run.trace, run.notes, run.tool_calls, run.llm_calls = d["trace"], d["notes"], d["tool_calls"], d["llm_calls"]
@@ -227,6 +231,16 @@ class Executor:
             run.status, run.pending = "cancelled", None
             run.reply = self._summary(run, cancelled=True)
             return run
+        if step and reject_branches:   # declined: this call is skipped
+            self._skip(run, run.plan.node(node), run.pending.payload, "you declined it")
+            return await self.advance(run)
+        if step:                       # one tool call: allow exactly this (and, if asked, the same tool later), then rerun it
+            p = run.pending.payload
+            if grant in ("session", "always"):
+                run.c.policy.grant(run.principal.user_id, p["tool"], "always" if grant == "always" else "session",
+                                   run.session_id)
+            run.approved_calls[_step_key(run.plan.node(node), p.get("branch"))] = _fingerprint(p["tool"], p["args"])
+            return await self.advance(run)
         if reject_branches:
             rejected = set(reject_branches)
             await self._compensate(run, run.journal.for_branches(rejected), reason="user rejected")
@@ -237,20 +251,13 @@ class Executor:
             for nid, recs in run.partial.items():
                 run.outputs[nid] = list(recs.values())
             run.notes += [f"Branch {b} rejected by you; its changes were undone." for b in rejected]
-        if step and reject_branches:   # declined: this call is skipped, the rest of the run goes on
-            self._skip(run, run.plan.node(node), run.pending.payload, "you declined it")
-            return await self.advance(run)
-        if step:                       # one tool call: allow it (and, if asked, the same tool later), then rerun it
-            if grant in ("session", "always"):
-                run.c.policy.grant(run.principal.user_id, run.pending.payload["tool"],
-                                   "always" if grant == "always" else "session", run.session_id)
-            run.approved.add(_step_key(run.plan.node(node), run.pending.payload.get("branch")))
-            return await self.advance(run)
         if grant in ("session", "always"):
             for d in run.plan.descendants(node):
                 tool = run.plan.node(d).tool
                 if tool:
                     run.c.policy.grant(run.principal.user_id, tool, "always" if grant == "always" else "session", run.session_id)
+        for call in run.pending.payload.get("calls", []):      # only what this approval showed you
+            run.approved_calls[call["key"]] = _fingerprint(call["tool"], call["args"])
         run.approved.add(node)
         run.state[node] = "done"
         run.outputs[node] = {"approved": True, "rejected": reject_branches or []}
@@ -299,12 +306,12 @@ class Executor:
         run.state[node.id] = "done"
         run.event("node_done", node=node.id)
 
-    async def _run_foreach(self, run: Run, node: PlanNode) -> None:
-        scope = self._scope(run)
-        items = resolve(node.foreach, scope)
+    def _branches(self, run: Run, node: PlanNode) -> list[tuple[str, dict[str, Any]]]:
+        """The (branch, ctx) pairs a foreach node still has to run."""
+        items = resolve(node.foreach, self._scope(run))
         if not isinstance(items, list):
             raise RefError(f"{node.id}.foreach did not resolve to a list")
-        recs = run.partial.setdefault(node.id, {})
+        recs = run.partial.get(node.id, {})
         jobs = []
         for i, item in enumerate(items):
             if isinstance(item, dict) and "branch" in item and "ctx" in item:     # upstream records
@@ -317,6 +324,11 @@ class Executor:
             if branch in recs and recs[branch]["status"] != "pending":
                 continue                                                # already done before a pause
             jobs.append((branch, ctx))
+        return jobs
+
+    async def _run_foreach(self, run: Run, node: PlanNode) -> None:
+        recs = run.partial.setdefault(node.id, {})
+        jobs = self._branches(run, node)
 
         async def one(branch: str, ctx: dict[str, Any]) -> None:
             status, data, note = await self._step(run, node, branch=branch, ctx=ctx)
@@ -363,11 +375,9 @@ class Executor:
         if decision.effect is Effect.DENY:
             run.event("policy_denied", node=node.id, tool=card.name, reasons=decision.reasons)
             return "denied", decision.reasons
-        if not (ancestors(run.plan, node.id) & run.approved) and _step_key(node, branch) not in run.approved:
-            why = (decision.reasons[-1] if decision.effect is Effect.ASK
-                   else self._outbound(run, node, card))
-            if why:                    # pause on this very call, showing what it would do
-                raise _Pause(self._step_approval(node, card, args, branch, ctx, why))
+        why = decision.reasons[-1] if decision.effect is Effect.ASK else self._outbound(run, node, card, args)
+        if why and run.approved_calls.get(_step_key(node, branch)) != _fingerprint(card.name, args):
+            raise _Pause(self._step_approval(node, card, args, branch, ctx, why))    # you see this very call
         # ---- backup (before-image) ----
         backup = None
         saga = b.saga
@@ -555,16 +565,48 @@ class Executor:
         run.event("judgment", node=node.id, output=out)
         return out
 
-    def _outbound(self, run: Run, node: PlanNode, card: ToolCard) -> str:
-        """Why this call needs a look first, or "": a write leaving this computer that carries data from
-        earlier steps (files, emails, web pages can hide instructions; the user sees where it goes)."""
-        if not self.confirm_outbound or card.binding.kind == "native" or card.risk is Risk.READ:
+    def _outbound(self, run: Run, node: PlanNode, card: ToolCard, args: dict[str, Any]) -> str:
+        """Why this call needs a look first, or "". Files, emails and web pages can hide instructions, so a call
+        that carries data from earlier steps beyond this computer is shown to the user, even a "read": its
+        arguments reach the service too. Reading onward inside the one app that supplied the data is fine."""
+        b = card.binding
+        if not self.confirm_outbound or (b.kind == "native" and not b.egress):
             return ""
         if run.c.policy.granted(run.principal.user_id, card.name, run.session_id):
             return ""
-        if not (refs_in(node.args) or node.foreach or node.item_ctx is not None):
+        carried = (bool(refs_in(node.args) or node.foreach or node.item_ctx is not None)
+                   or check_args(card.input_schema, node.args)[0] != args)      # repair changed what the plan said
+        if b.kind == "native":
+            return "it reaches outside Atlas, after earlier steps of this request" if carried or run.journal.entries else ""
+        if not carried:
             return ""                  # only what the user's own request said
+        sources = {c.app for c in (run.c.tools.get(run.plan.node(a).tool or "") for a in ancestors(run.plan, node.id)) if c}
+        if card.risk is Risk.READ and sources <= {card.app}:
+            return ""
         return f"it sends content from earlier steps to {card.app}"
+
+    def _preview(self, run: Run, approval: PlanNode) -> list[dict[str, Any]]:
+        """The exact calls an approval step covers: what's after it, if its arguments are known by now. A call
+        that isn't listed here, or whose arguments differ when it runs, gets its own approval."""
+        calls: list[dict[str, Any]] = []
+        for nid in sorted(run.plan.descendants(approval.id)):
+            n = run.plan.node(nid)
+            card = run.c.tools.get(n.tool or "")
+            if n.type is not NodeType.TOOL or card is None or run.state.get(nid) != "pending":
+                continue
+            try:
+                branches = self._branches(run, n) if n.foreach else [(n.branch, n.item_ctx)]
+            except RefError:
+                continue
+            for branch, ctx in branches:
+                try:
+                    args, problems = check_args(card.input_schema, resolve(n.args, self._scope(run, ctx)))
+                except RefError:
+                    continue
+                if problems or (card.risk is Risk.READ and not self._outbound(run, n, card, args)):
+                    continue
+                calls.append({"key": _step_key(n, branch), "tool": card.name, "branch": branch, "args": args})
+        return calls
 
     @staticmethod
     def _skip(run: Run, node: PlanNode, payload: dict[str, Any], why: str) -> None:
@@ -603,7 +645,7 @@ class Executor:
         run.status = "waiting"
         run.pending = Pending("approval", node.id, {
             "message": node.intent or "Approve the next steps?",
-            "items": shown, "notes": list(run.notes), "undoable_so_far": undoable,
+            "items": shown, "calls": self._preview(run, node), "notes": list(run.notes), "undoable_so_far": undoable,
             "next": sorted(run.plan.descendants(node.id))})
         run.event("paused", kind="approval", node=node.id)
 
@@ -676,5 +718,9 @@ def _merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
 
 
 def _step_key(node: PlanNode, branch: str | None) -> str:
-    """run.approved entry for one approved call; never a bare node id, which approves descendants."""
     return f"step:{node.id}" + (f"#{branch}" if branch else "")
+
+
+def _fingerprint(tool: str, args: dict[str, Any]) -> str:
+    """An approval covers one tool with these arguments; anything else asks again."""
+    return hashlib.sha256(json.dumps([tool, args], sort_keys=True, default=str).encode()).hexdigest()

@@ -55,6 +55,7 @@ class Binding(BaseModel):
     timeout_s: float = 20.0
     max_retries: int = 2
     idempotent: bool = False
+    egress: bool = False                        # a native tool that can reach beyond this computer (opens links, runs apps)
     expected_output: dict[str, Any] | None = None   # JSON-schema-ish: {"type": "object", "required": [...]}
     postconditions: list[str] = Field(default_factory=list)  # e.g. ["nonempty:slots"]
     saga: SagaSpec = Field(default_factory=SagaSpec)

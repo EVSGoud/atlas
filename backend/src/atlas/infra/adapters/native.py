@@ -38,7 +38,7 @@ class NativeRegistry:
         example_queries: list[str] | None = None, input_schema: dict[str, Any] | None = None,
         saga: SagaSpec | None = None, postconditions: list[str] | None = None,
         expected_output: dict[str, Any] | None = None, auth_ref: str | None = None,
-        idempotent: bool = False, tags: list[str] | None = None,
+        idempotent: bool = False, tags: list[str] | None = None, egress: bool = False,
     ) -> Callable[[NativeFn], NativeFn]:
         def deco(fn: NativeFn) -> NativeFn:
             full = namespaced(app, name)
@@ -49,7 +49,7 @@ class NativeRegistry:
                 input_schema=input_schema or _schema_from_signature(fn),
                 binding=Binding(kind="native", function=full, saga=saga or SagaSpec(),
                                 postconditions=postconditions or [], expected_output=expected_output,
-                                auth_ref=auth_ref, idempotent=idempotent))
+                                auth_ref=auth_ref, idempotent=idempotent, egress=egress))
             return fn
         return deco
 

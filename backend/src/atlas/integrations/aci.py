@@ -64,7 +64,7 @@ def risk_for(app: str, method: str, name: str, description: str) -> Risk:
         return Risk.READ
     if method == "DELETE":
         return Risk.DESTRUCTIVE
-    hinted = infer_risk(humanize(name), "")
+    hinted = infer_risk(humanize(name), "", Risk.WRITE)
     if app in PAYMENT_APPS and hinted is not Risk.DESTRUCTIVE:
         return Risk.FINANCIAL
     return hinted if hinted is not Risk.READ else Risk.WRITE      # a non-GET call changes something

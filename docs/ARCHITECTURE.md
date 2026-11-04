@@ -102,12 +102,17 @@ Resolution per role: the user's default profile → the server default from sett
 - **Preemptive checks:** all missing app connections are requested up front, before any work; arguments, policy and budget are checked before each call.
 - **Reactive ladder:** transient retry → pre-planned contingency (no LLM) → scoped repair, where the LLM chooses one action limited to its branch (retry, swap tool, patch the subtree and rejoin the plan, skip) → ask the user.
 - **Sagas:** backups (before-images), a journal, rollback of rejected branches, cancel, and undo.
-- **Outbound check:** a write that leaves this computer (an HTTP or MCP tool) whose arguments carry data
-  from earlier steps pauses for the user with its exact arguments, unless an approval step already
-  covers it. Files, emails and web pages can hide instructions that the output guard's patterns miss;
-  this is the backstop that doesn't depend on spotting them. The user can allow it once, allow that
-  tool for the chat, or skip just that call. A tool that policy marks "ask" gets the same per-call
-  pause. Turn it off with `ATLAS_CONFIRM_OUTBOUND=false`.
+- **Outbound check:** a call that carries data from earlier steps beyond this computer pauses with its exact
+  arguments. That covers HTTP and MCP tools, reads included (their arguments reach the service too), and native
+  tools marked `egress`, like `laptop__open`. Reading onward within the one app that supplied the data doesn't
+  ask. Arguments rewritten by repair count as earlier data. Files, emails and web pages can hide instructions
+  that the output guard's patterns miss; this is the backstop that doesn't depend on spotting them. The user can
+  allow it once, allow that tool for the chat, or skip that call. `ATLAS_CONFIRM_OUTBOUND=false` turns it off.
+- **Approvals cover exact calls:** an approval step lists the real calls after it, whatever the plan chose to
+  show, and stores a fingerprint of each (tool + arguments). A call that wasn't listed, or whose arguments
+  differ when it runs, gets its own approval. A tool that policy marks "ask" works the same way.
+- **Unknown tools:** a tool's risk is guessed from what it says about itself. Only a name starting with a
+  reading verb counts as a read; an unrecognised MCP tool counts as `send`, so it asks first.
 - **Persistence:** runs are JSON snapshots in `runs`; any API process or worker can resume them.
 - **Live updates:** `GET /v1/runs/{id}/events` and `GET /v1/library/events` are server-sent events. A
   run's stream wakes as soon as this process saves the run (`core/changes.py`), and otherwise rechecks

@@ -31,8 +31,23 @@ WIN, MAC = sys.platform == "win32", sys.platform == "darwin"
 BLOCKED_DIRS = {"appdata", "node_modules", "$recycle.bin"}     # plus every hidden (dot) folder
 PROTECTED_APPS = {"explorer", "csrss", "winlogon", "wininit", "lsass", "services", "svchost", "smss",
                   "dwm", "system", "python", "pythonw", "atlas", "code", "finder", "loginwindow", "systemd"}
+# files the OS would run or a browser would execute: Atlas never opens or writes these (a planted instruction
+# could otherwise chain write_file and open into running code). Anything else opens in its usual app.
+RUNNABLE = {".exe", ".com", ".bat", ".cmd", ".scr", ".pif", ".cpl", ".msi", ".msp", ".msc", ".dll", ".ps1", ".psm1",
+            ".vbs", ".vbe", ".js", ".jse", ".mjs", ".wsf", ".wsh", ".hta", ".lnk", ".url", ".scf", ".inf", ".reg",
+            ".application", ".appref-ms", ".settingcontent-ms", ".jar", ".py", ".pyw", ".sh", ".bash", ".command",
+            ".app", ".desktop", ".appimage", ".deb", ".rpm", ".pkg", ".dmg", ".html", ".htm", ".xhtml", ".mht",
+            ".mhtml", ".svg", ".xml", ".xsl", ".webloc"}
 APP_NAME = re.compile(r"^[A-Za-z0-9][\w +-]{0,63}(\.exe)?$", re.I)
 MAX_READ, MAX_LIST, MAX_FOUND, MAX_DIRS_WALKED = 20_000, 200, 50, 20_000
+
+
+def _runnable(p: Path) -> bool:
+    """Windows ignores trailing dots and spaces, and a colon starts an alternate stream: `a.bat.` and `a.bat:x` run too."""
+    name = p.name.split(":")[0].rstrip(" .").lower()
+    if Path(name).suffix in RUNNABLE:
+        return True
+    return not WIN and p.is_file() and os.access(p, os.X_OK)
 
 
 class Sandbox:
@@ -195,6 +210,8 @@ def register_tools(reg: NativeRegistry, box: Sandbox) -> None:
                             compensate_args={"path": "${output.path}"}))
     async def write_file(path: str, text: str):
         p = box.path(path, must_exist=False)
+        if _runnable(p):
+            raise ToolError(f"Atlas doesn't create {p.suffix} files: they can run code", 403)
         if p.exists():
             raise ToolError(f"{path} already exists", 409)
         if not p.parent.is_dir():
@@ -263,7 +280,7 @@ def register_tools(reg: NativeRegistry, box: Sandbox) -> None:
 
     # ------------------------------------------------------------------ apps
     @reg.tool(app, "open", "Open a file or folder with its default app, a web page (http/https), or an app by name.",
-              capabilities=["open file or app"], risk=Risk.WRITE,
+              capabilities=["open file or app"], risk=Risk.WRITE, egress=True,
               example_queries=["open my resume", "open youtube.com", "launch notepad", "open the Downloads folder"])
     async def open_(target: str):
         t = target.strip()
@@ -273,6 +290,8 @@ def register_tools(reg: NativeRegistry, box: Sandbox) -> None:
             raise ToolError("only http and https links can be opened", 400)
         elif "/" in t or "\\" in t or (box.root / t).exists():
             kind, what = "file", str(box.path(t))
+            if _runnable(Path(what)):
+                raise ToolError(f"Atlas won't open {Path(what).name}: it could run code. Open it yourself if you trust it.", 403)
         elif APP_NAME.match(t):
             kind, what = "app", t
         else:
