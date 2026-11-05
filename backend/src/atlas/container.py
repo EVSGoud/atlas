@@ -13,6 +13,7 @@ from atlas.core.changes import Changes
 from atlas.core.config import Settings
 from atlas.core.security import Cipher
 from atlas.infra.adapters.native import NativeRegistry
+from atlas.infra.db.repositories import seal_existing
 from atlas.infra.db.session import Database
 from atlas.infra.email import Email, Mailer, make_mailer
 from atlas.infra.embeddings.providers import HashingEmbedder
@@ -36,8 +37,8 @@ class Container:
                  retry_delay: float = 0.5, mailer: Mailer | None = None) -> None:
         self.settings = settings
         self.mailer = mailer or make_mailer(settings)
-        self.db = Database(settings.database_url)
         self.cipher = Cipher(settings.encryption_key)
+        self.db = Database(settings.database_url, self.cipher)
         self.natives = NativeRegistry()
         self.index = ToolIndex(is_postgres=self.db.is_postgres)
         self.catalog = CatalogService(self.index)
@@ -99,6 +100,7 @@ class Container:
         """Sync native tools into the catalog (system tools are embedded with the offline
         embedder now; other embedding spaces are filled lazily on first use)."""
         async with self.db.session() as s:
+            await seal_existing(s)
             await self.catalog.sync_natives(s, self.natives, HashingEmbedder())
             if self.desktop:
                 await self.desktop.owner(s)

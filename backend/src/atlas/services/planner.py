@@ -115,14 +115,14 @@ class Planner:
         return gaps
 
     async def plan(self, ctx: RunContext, request: str, memory: dict[str, Any] | None = None,
-                   loaded: list[str] | None = None, boost_apps: set[str] | None = None) -> Plan:
+                   loaded: list[str] | None = None, boost_apps: set[str] | None = None, history: str = "") -> Plan:
         cards = await self.menu_cards(ctx, request, loaded)
         discovery: dict[str, Any] = {}
         errors: list[str] = []
         expanded = False
         for _ in range(3):                         # first try, one expansion turn, one fix-up turn
             raw = await ctx.llm.json(purpose="plan", system=PLANNER_SYSTEM, schema=PLAN_SCHEMA,
-                                     user=self._prompt(request, cards, memory, errors))
+                                     user=self._prompt(request, cards, memory, errors, history))
             nodes = raw.get("nodes") or []
             reason = str(raw.get("out_of_scope") or "").strip()
             gaps = [Gap(str(m.get("need", "")).strip(), str(m.get("why", "")).strip())
@@ -145,12 +145,14 @@ class Planner:
                 raise OutOfScope(await self.diagnose(ctx, gaps), reason, discovery)
             errors = validate(plan, ctx.principal, ctx.tools, ctx.policy)
             if not errors:
-                plan.discovery = discovery
+                plan.discovery, plan.request, plan.saw_history = discovery, request, bool(history)
                 return plan
         raise PlanningError(errors)
 
-    def _prompt(self, request: str, cards: list[ToolCard], memory: dict[str, Any] | None, errors: list[str]) -> str:
-        return (f"<user_data>\n{request}\n</user_data>\n\n"
+    def _prompt(self, request: str, cards: list[ToolCard], memory: dict[str, Any] | None, errors: list[str],
+                history: str = "") -> str:
+        return ((f"Earlier in this chat:\n{history}\n\n" if history else "") +
+                f"<user_data>\n{request}\n</user_data>\n\n"
                 "Capability menu:\n" + "\n".join(f"- {m}" for m in self.menu(cards)) +
                 (f"\n\nKnown facts about the user:\n{dumps(memory)}" if memory else "") +
                 ("\n\nYour previous plan had errors, fix them:\n" + "\n".join(errors) if errors else ""))

@@ -8,7 +8,7 @@ from typing import Any
 from sqlalchemy import JSON, Boolean, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from atlas.infra.db.types import VectorType
+from atlas.infra.db.types import SealedJSON, SealedText, VectorType
 
 
 def new_id() -> str:
@@ -238,9 +238,23 @@ class AuditRow(Base):
     user_id: Mapped[str] = mapped_column(String(32), index=True)
     tool: Mapped[str] = mapped_column(String(160))
     effect: Mapped[str] = mapped_column(String(8))
-    reasons: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    reasons: Mapped[list[Any]] = mapped_column(SealedJSON, default=list)
     context: Mapped[str] = mapped_column(String(16))
     created_at: Mapped[float] = mapped_column(Float, default=now)
+
+
+class AuditEvent(Base):
+    """Append-only: what was asked, planned, called, returned, approved and blocked. Rows have no foreign keys, so they
+    outlive the chat they came from. `detail` is encrypted; the columns beside it are what you filter on."""
+    __tablename__ = "audit_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(String(32), index=True)
+    run_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    session_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    event: Mapped[str] = mapped_column(String(40))
+    tool: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    detail: Mapped[dict[str, Any]] = mapped_column(SealedJSON, default=dict)
+    created_at: Mapped[float] = mapped_column(Float, default=now, index=True)
 
 
 # ------------------------------------------------------------------ conversations and runs
@@ -249,6 +263,9 @@ class SessionRow(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     cache: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    title: Mapped[str | None] = mapped_column(SealedText, nullable=True)
+    summary: Mapped[str | None] = mapped_column(SealedText, nullable=True)      # the chat so far, up to summarized_until
+    summarized_until: Mapped[float] = mapped_column(Float, default=0.0)
     updated_at: Mapped[float] = mapped_column(Float, default=now)
 
 
@@ -257,9 +274,10 @@ class RunRow(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     session_id: Mapped[str] = mapped_column(String(64))
-    request: Mapped[str] = mapped_column(Text)
-    status: Mapped[str] = mapped_column(String(16))   # queued | planning | running | waiting | done | failed | cancelled
-    snapshot: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    request: Mapped[str] = mapped_column(SealedText)
+    # queued | planning | running | waiting | done | failed | cancelled | expired | refused
+    status: Mapped[str] = mapped_column(String(16))
+    snapshot: Mapped[dict[str, Any]] = mapped_column(SealedJSON, default=dict)
     created_at: Mapped[float] = mapped_column(Float, default=now)
     updated_at: Mapped[float] = mapped_column(Float, default=now)
 
@@ -268,7 +286,7 @@ class Memory(Base):
     __tablename__ = "memories"
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     key: Mapped[str] = mapped_column(String(100), primary_key=True)
-    value: Mapped[Any] = mapped_column(JSON)
+    value: Mapped[Any] = mapped_column(SealedJSON)
 
 
 class AppMeta(Base):

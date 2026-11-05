@@ -45,6 +45,11 @@
   <main class="main">
     <!-- Chat -->
     <section id="view-chat" class="view chat-view" hidden>
+      <aside class="chat-list">
+        <button id="chat-new" type="button" class="ghost wide-button">New chat</button>
+        <div id="chat-chats" class="chat-rows"></div>
+      </aside>
+      <div class="chat-main">
       <header class="view-head"><h2>Chat</h2><span id="model-note" class="muted small"></span></header>
       <div id="chat-empty" class="hero">
         <img src="icon.svg" alt="" class="hero-mark">
@@ -57,15 +62,30 @@
         <textarea id="chat-input" rows="1" placeholder="Ask Atlas to do something…" required></textarea>
         <button type="submit" class="icon-button" id="chat-send" aria-label="Send"></button>
       </form>
+      </div>
     </section>
 
     <!-- History -->
     <section id="view-runs" class="view" hidden>
       <header class="view-head"><h2>History</h2><button id="runs-refresh" class="ghost small" type="button">Refresh</button></header>
-      <p class="lede">Every request you send becomes a <b>run</b>: Atlas plans the steps, carries them out, and stops when it needs you.
-        Open one to see what it did, answer a question it's waiting on, or undo its changes.</p>
-      <input id="runs-filter" type="search" placeholder="Filter by what you asked">
-      <div id="runs-list" class="list"></div>
+      <div class="tabs" id="runs-tabs">
+        <button type="button" data-tab="runs" class="active">Requests</button>
+        <button type="button" data-tab="audit">Audit log</button>
+      </div>
+      <div id="runs-pane-runs" class="pane">
+        <p class="lede">Every request you send becomes a <b>run</b>: Atlas plans the steps, carries them out, and stops when it needs you.
+          Open one to see what it did, answer a question it's waiting on, or undo its changes.</p>
+        <input id="runs-filter" type="search" placeholder="Filter by what you asked">
+        <div id="runs-list" class="list"></div>
+      </div>
+      <div id="runs-pane-audit" class="pane" hidden>
+        <p class="lede">A permanent record of what was asked, planned, called, returned, approved and blocked. It's encrypted in the database, and it stays after a chat is deleted.</p>
+        <input id="audit-filter" type="search" placeholder="Filter by event or tool">
+        <div class="panel flush"><div class="scroll"><table>
+          <thead><tr><th>When</th><th>Event</th><th>Tool</th><th>Details</th></tr></thead>
+          <tbody id="audit-rows"></tbody>
+        </table></div></div>
+      </div>
     </section>
 
     <!-- Tools -->

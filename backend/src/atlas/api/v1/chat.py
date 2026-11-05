@@ -42,7 +42,7 @@ async def chat(body: ChatBody, wait: bool = False, p: Principal = Depends(scoped
 
 @router.get("/runs")
 async def list_runs(p: Principal = Depends(scoped("runs")), s: AsyncSession = Depends(db)) -> list[dict[str, Any]]:
-    return [{"run_id": r.id, "status": r.status, "request": r.request, "created_at": r.created_at}
+    return [{"run_id": r.id, "session_id": r.session_id, "status": r.status, "request": r.request, "created_at": r.created_at}
             for r in await RunRepo(s, p.user_id).list()]
 
 

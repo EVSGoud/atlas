@@ -6,8 +6,9 @@ import builtins
 import time
 from typing import Any
 
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import delete, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import flag_modified
 
 from atlas.core.errors import NotFound
 from atlas.infra.db import models as m
@@ -379,6 +380,33 @@ class PolicyRepo(_Owned):
 
 
 class SessionRepo(_Owned):
+    async def get(self, session_id: str) -> m.SessionRow | None:
+        row = await self.s.get(m.SessionRow, session_id)
+        if row is not None and row.user_id != self.user_id:
+            raise NotFound("session not found")
+        return row
+
+    async def opened(self, session_id: str, first_message: str) -> None:
+        """A message arrived: the chat exists from now on, named after how it started."""
+        row = await self.get(session_id)
+        if row is None:
+            self.s.add(m.SessionRow(id=session_id, user_id=self.user_id, cache={}, title=first_message[:80]))
+        else:
+            row.updated_at = time.time()
+
+    async def list(self, limit: int = 50) -> builtins.list[m.SessionRow]:
+        q = (select(m.SessionRow).where(m.SessionRow.user_id == self.user_id)
+             .order_by(m.SessionRow.updated_at.desc()).limit(limit))
+        return builtins.list((await self.s.execute(q)).scalars())
+
+    async def save_summary(self, session_id: str, summary: str, until: float) -> None:
+        row = await self.get(session_id)
+        if row is not None:
+            row.summary, row.summarized_until = summary, until
+
+    async def delete(self, session_id: str) -> None:
+        await self.s.execute(delete(m.SessionRow).where(m.SessionRow.id == session_id, m.SessionRow.user_id == self.user_id))
+
     async def get_cache(self, session_id: str) -> dict[str, Any] | None:
         row = await self.s.get(m.SessionRow, session_id)
         if row is None:
@@ -425,9 +453,38 @@ class RunRepo(_Owned):
         q = select(m.RunRow).where(m.RunRow.user_id == self.user_id).order_by(m.RunRow.created_at.desc()).limit(limit)
         return list((await self.s.execute(q)).scalars())
 
+    async def in_session(self, session_id: str, *, after: float = 0.0, limit: int | None = None,
+                         latest: int | None = None) -> builtins.list[m.RunRow]:
+        """Oldest first: the first `limit`, or the last `latest`."""
+        q = select(m.RunRow).where(m.RunRow.user_id == self.user_id, m.RunRow.session_id == session_id,
+                                   m.RunRow.created_at > after)
+        if latest:
+            rows = builtins.list((await self.s.execute(q.order_by(m.RunRow.created_at.desc()).limit(latest))).scalars())
+            return rows[::-1]
+        return builtins.list((await self.s.execute(q.order_by(m.RunRow.created_at).limit(limit))).scalars())
+
+    async def delete_session(self, session_id: str) -> None:
+        await self.s.execute(delete(m.RunRow).where(m.RunRow.user_id == self.user_id, m.RunRow.session_id == session_id))
+
     async def waiting(self) -> builtins.list[m.RunRow]:
         q = select(m.RunRow).where(m.RunRow.user_id == self.user_id, m.RunRow.status == "waiting")
         return list((await self.s.execute(q)).scalars())
+
+
+class AuditTrail(_Owned):
+    async def add(self, run_id: str | None, session_id: str | None, events: builtins.list[dict[str, Any]]) -> None:
+        for e in events:
+            detail = {k: v for k, v in e.items() if k not in ("event", "tool")}
+            self.s.add(m.AuditEvent(user_id=self.user_id, run_id=run_id, session_id=session_id, event=str(e["event"])[:40],
+                                    tool=e.get("tool"), detail=detail))
+
+    async def list(self, *, run_id: str | None = None, everyone: bool = False, limit: int = 200) -> builtins.list[m.AuditEvent]:
+        q = select(m.AuditEvent).order_by(m.AuditEvent.id.desc()).limit(limit)
+        if not everyone:
+            q = q.where(m.AuditEvent.user_id == self.user_id)
+        if run_id:
+            q = q.where(m.AuditEvent.run_id == run_id)
+        return builtins.list((await self.s.execute(q)).scalars())
 
 
 class RunSweep:
@@ -495,3 +552,15 @@ class MetaRepo:
             self.s.add(row)
         row.value = str(int(row.value) + 1)
         return int(row.value)
+
+
+async def seal_existing(s: AsyncSession) -> None:
+    """Encrypt rows written before these columns were encrypted. Migrations don't have the key, so this runs at startup;
+    once done it finds nothing."""
+    for model, columns, plain in (
+            (m.RunRow, ("request", "snapshot"), "runs.snapshot NOT LIKE 'enc1:%' OR runs.request NOT LIKE 'enc1:%'"),
+            (m.Memory, ("value",), "memories.value NOT LIKE 'enc1:%'"),
+            (m.AuditRow, ("reasons",), "audit_log.reasons NOT LIKE 'enc1:%'")):
+        for row in (await s.execute(select(model).where(text(plain)))).scalars():
+            for column in columns:
+                flag_modified(row, column)

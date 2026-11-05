@@ -163,6 +163,8 @@ class Plan(BaseModel):
     goal: str
     nodes: list[PlanNode]
     discovery: dict[str, Any] = Field(default_factory=dict)   # scope expansion: gaps found, tools added
+    request: str = ""                           # what the user said, word for word
+    saw_history: bool = False                   # planned with earlier messages in view: see Executor._outbound
 
     def node(self, node_id: str) -> PlanNode:
         for n in self.nodes:

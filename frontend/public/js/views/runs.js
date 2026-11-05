@@ -1,12 +1,14 @@
-// History: every request you've sent (a "run"), newest first and grouped by day; open one to follow it in Chat.
-import { $, api, esc } from "../core.js";
+// History: every request you've sent (a "run"), newest first and grouped by day; open one to see it in its chat.
+// Beside it, the audit log.
+import { $, api, esc, when } from "../core.js";
 import { icon } from "../icons.js";
-import { ago } from "../ui.js";
-import { LABEL, STATUS, showRun } from "./chat.js";
+import { ago, toolLabel } from "../ui.js";
+import { LABEL, openChat, STATUS } from "./chat.js";
 
-let runs = [];
+let runs = [], audit = [], tab = "runs";
 
 export async function load() {
+  if (tab === "audit") return loadAudit();
   const list = $("runs-list");
   list.innerHTML = `<p class="muted">Loading…</p>`;
   try {
@@ -40,10 +42,36 @@ function paint() {
     item.innerHTML = `<div class="meta"><b>${esc(r.request)}</b><span class="muted small">${esc(ago(r.created_at))}</span></div>
       <span class="pill ${STATUS[r.status] || "info"}">${esc(LABEL[r.status] || r.status.replaceAll("_", " "))}</span>
       <span class="muted">${icon("chevron")}</span>`;
-    item.addEventListener("click", () => { location.hash = "chat"; showRun(r.run_id); });
+    item.addEventListener("click", () => { location.hash = "chat"; openChat(r.session_id, r.run_id); });
     list.append(item);
   }
 }
 
+async function loadAudit() {
+  try { audit = await api("/v1/audit?limit=500"); paintAudit(); }
+  catch (e) { $("audit-rows").innerHTML = `<tr><td colspan="4" class="error">${esc(e.message)}</td></tr>`; }
+}
+
+function paintAudit() {
+  const q = $("audit-filter").value.trim().toLowerCase();
+  const shown = audit.filter((e) => !q || e.event.includes(q) || (e.tool || "").includes(q));
+  $("audit-rows").innerHTML = shown.map((e) => {
+    const detail = JSON.stringify(e.detail, null, 1);
+    return `<tr><td class="muted small">${esc(when(e.at))}</td><td>${esc(e.event.replaceAll("_", " "))}</td>
+      <td>${e.tool ? esc(toolLabel(e.tool)) : ""}</td>
+      <td>${detail.length > 2 ? `<details class="trace"><summary>Show</summary><pre class="mono">${esc(detail)}</pre></details>` : ""}</td></tr>`;
+  }).join("") || `<tr><td colspan="4" class="empty">Nothing here yet.</td></tr>`;
+}
+
+$("runs-tabs").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  tab = b.dataset.tab;
+  for (const x of $("runs-tabs").querySelectorAll("button")) x.classList.toggle("active", x === b);
+  $("runs-pane-runs").hidden = tab !== "runs";
+  $("runs-pane-audit").hidden = tab !== "audit";
+  load();
+});
+$("audit-filter").addEventListener("input", paintAudit);
 $("runs-refresh").addEventListener("click", load);
 $("runs-filter").addEventListener("input", paint);

@@ -10,12 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 
 class Database:
-    def __init__(self, url: str, *, echo: bool = False) -> None:
+    def __init__(self, url: str, cipher: Any, *, echo: bool = False) -> None:
         kwargs: dict[str, Any] = {"echo": echo}
         if url.startswith("postgresql"):
             kwargs.update(pool_size=10, max_overflow=20, pool_pre_ping=True)
         self.url = url
         self.engine: AsyncEngine = create_async_engine(url, **kwargs)
+        self.engine.sync_engine.dialect.atlas_cipher = cipher    # type: ignore[attr-defined]  # see SealedText
         if url.startswith("sqlite"):
             @event.listens_for(self.engine.sync_engine, "connect")
             def _pragmas(conn, _):  # type: ignore[no-untyped-def]

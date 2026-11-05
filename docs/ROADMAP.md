@@ -45,6 +45,15 @@ Answers and failure handling
 - [x] Onboarding report: what passed, what was refused, and why
 - [x] Screens: a registry view, and adding a tool with a live preview
 
+## Conversations and records
+
+- [x] Chats stored, listed and shown again; new chat, delete chat
+- [x] Follow-up messages: the planner gets a rolling summary and the last 6 turns
+- [x] Recalled text is cleaned and fenced, and values from history go through the outbound check
+- [x] Audit trail: messages, guard verdicts, plans, tool calls, approvals, replies; an Audit log screen
+- [x] Refused messages are kept
+- [x] Chats, run data, memories and audit details encrypted in the database
+
 ## 3. Slow tools and agents
 
 - [ ] Start a call and check back, or take a callback
@@ -64,7 +73,8 @@ Answers and failure handling
 - [x] Shared organisation tools (HTTP tools, by admins)
 - [ ] Shared organisation models and MCP servers
 - [ ] SSO (OIDC first, then SAML)
-- [ ] Full audit trail: who ran what, what each tool received and returned
+- [ ] Audit: retention rules, tamper evidence, and recording prompts sent to models
+- [ ] Key rotation for encrypted data, and encrypting `library.db`
 - [ ] Metrics and tracing (OpenTelemetry), webhooks
 - [ ] Encryption keys from a secrets manager
 - [ ] Install package (Helm chart or Terraform), with upgrades and migrations

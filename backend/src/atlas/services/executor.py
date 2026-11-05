@@ -20,9 +20,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from atlas.domain.guardrails.output_guard import for_model, inspect_tool_output
+from atlas.domain.guardrails.patterns import redact
 from atlas.domain.journal import Journal, JournalEntry
 from atlas.domain.models import NodeType, Plan, PlanNode, Principal, Risk, SagaType, ToolCard, ToolResult, ToolSet
-from atlas.domain.policy import Effect, PolicyEngine
+from atlas.domain.policy import Effect, PolicyEngine, _flatten_strings
 from atlas.domain.refs import RefError, refs_in, resolve
 from atlas.domain.tool_args import check_args
 from atlas.domain.validate import ancestors, validate
@@ -35,6 +36,7 @@ from atlas.services.search.router import ToolRouter
 DONE_STATES = {"done", "skipped"}
 MAX_PATCH_NODES = 3
 MAX_ANSWER_CHARS = 24_000      # results the final answer reads; the latest steps come first
+MAX_AUDIT_CHARS = 8_000
 UNSURE = "it may already have happened, so check before running it again"
 
 
@@ -100,11 +102,17 @@ class Run:
     memory: dict[str, Any] = field(default_factory=dict)
     ctx: RunContext | None = field(default=None, repr=False, compare=False)
     unsaved: bool = field(default=False, repr=False, compare=False)
+    audit: list[dict[str, Any]] = field(default_factory=list, repr=False, compare=False)    # not saved yet
     slots: asyncio.Semaphore | None = field(default=None, repr=False, compare=False)
     writes: dict[str, asyncio.Lock] = field(default_factory=dict, repr=False, compare=False)
 
     def event(self, name: str, **data: Any) -> None:
         self.trace.append({"t": round(time.time() - self.started, 3), "event": name, **data})
+        self.audit.append({"event": name, **data})
+
+    def drain_audit(self) -> list[dict[str, Any]]:
+        out, self.audit = self.audit, []
+        return out
 
     @property
     def c(self) -> RunContext:
@@ -459,6 +467,7 @@ class Executor:
         repeatable = _repeatable(card)
         if not repeatable:             # on record before it starts: a crash from here on leaves a question, not a guess
             run.inflight[key] = card.name
+            run.event("call_started", node=node.id, branch=branch, tool=card.name)
             await self._save(run)
         attempt = 0
         while True:
@@ -514,7 +523,9 @@ class Executor:
             raise _Pause(self._connect(run, card.name, [e.auth_ref],
                                        "" if e.reason == "not connected" else e.reason)) from e
         except TimeoutError:
-            return ToolResult(ok=False, error="timeout", status=504)
+            res = ToolResult(ok=False, error="timeout", status=504)
+        run.audit.append({"event": "tool_call", "tool": card.name, "args": _for_audit(args), "ok": res.ok, "status": res.status,
+                          "result": _for_audit(res.data if res.ok else res.error)})
         if res.status == 401 and ref and step:          # only plan steps pause; backups and undo report failure
             # the saved credential no longer works: stop using it and ask the user to reconnect,
             # then this step runs again (the assistant first tries a silent refresh for OAuth)
@@ -618,7 +629,7 @@ class Executor:
                     return False, f"cannot rejoin at {rejoin}"
                 n.rejoin = rejoin
             new_nodes.append(n)
-        trial = Plan(goal=run.plan.goal, nodes=copy.deepcopy(run.plan.nodes) + new_nodes)
+        trial = run.plan.model_copy(update={"nodes": copy.deepcopy(run.plan.nodes) + new_nodes})
         for n in new_nodes:
             if n.rejoin:
                 trial.node(n.rejoin).deps.append(n.id)       # the rejoin point waits for the patch
@@ -659,14 +670,15 @@ class Executor:
             return ""
         if run.c.policy.granted(run.principal.user_id, card.name, run.session_id):
             return ""
-        carried = (bool(refs_in(node.args) or node.foreach or node.item_ctx is not None)
+        recalled = _from_history(run.plan, node.args)
+        carried = (bool(refs_in(node.args) or node.foreach or node.item_ctx is not None) or recalled
                    or check_args(card.input_schema, node.args)[0] != args)      # repair changed what the plan said
         if b.kind == "native":
             return "it reaches outside Atlas, after earlier steps of this request" if carried or run.journal.entries else ""
         if not carried:
             return ""                  # only what the user's own request said
         sources = {c.app for c in (run.c.tools.get(run.plan.node(a).tool or "") for a in ancestors(run.plan, node.id)) if c}
-        if card.risk is Risk.READ and sources <= {card.app}:
+        if card.risk is Risk.READ and sources <= {card.app} and not recalled:
             return ""
         return f"it sends content from earlier steps to {card.app}"
 
@@ -796,7 +808,7 @@ class Executor:
             results.insert(0, text)
         if not results or run.llm_calls >= self.budget.max_llm_calls:
             return ""
-        user = f"Request: {run.plan.goal}\nNotes: {dumps(run.notes)}\n\nResults:\n" + "\n".join(results)
+        user = f"Request: {run.plan.request or run.plan.goal}\nNotes: {dumps(run.notes)}\n\nResults:\n" + "\n".join(results)
         try:
             out = await run.c.llm.json(purpose="answer", system=ANSWER_SYSTEM, user=user, schema=ANSWER_SCHEMA)
         except LLMError as e:
@@ -815,7 +827,7 @@ class Executor:
             lines.append("Undone: " + ", ".join(f"{e.tool} ({e.branch or e.node})" for e in undone) + ".")
         if run.notes:
             lines.append("Notes: " + " | ".join(run.notes))
-        return " ".join(lines)
+        return redact(" ".join(lines))
 
 
 def _merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
@@ -823,6 +835,20 @@ def _merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
     for k, v in patch.items():
         out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
     return out
+
+
+def _from_history(plan: Plan, args: dict[str, Any]) -> bool:
+    """The planner had earlier messages in view, and those can carry text from files and emails. So a value it wrote
+    that the user didn't just say counts as data from elsewhere."""
+    if not plan.saw_history:
+        return False
+    said = plan.request.casefold()
+    return any(v.strip() and v.casefold() not in said for v in _flatten_strings(args) if not refs_in(v))
+
+
+def _for_audit(value: Any) -> Any:
+    text = redact(json.dumps(value, default=str))
+    return text if len(text) <= MAX_AUDIT_CHARS else text[:MAX_AUDIT_CHARS] + " …"
 
 
 def _repeatable(card: ToolCard) -> bool:

@@ -4,8 +4,8 @@
     library.db    the file library's index (copied with SQLite's backup API, so a running app is fine)
     library.json  library folders and preferences
     keys.enc      only with a backup passphrase: the two local keys, encrypted with it (scrypt + Fernet).
-                  Without them the saved API keys and app sign-ins can be read only where the OS keychain
-                  still holds the keys (this user on this computer).
+                  Without them the saved API keys, app sign-ins, chats and audit details can be read only where
+                  the OS keychain still holds the keys (this user on this computer).
 """
 from __future__ import annotations
 

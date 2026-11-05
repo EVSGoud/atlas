@@ -29,8 +29,9 @@ from atlas.infra.adapters.base import UserVault
 from atlas.infra.adapters.http import HttpAdapter
 from atlas.infra.adapters.mcp import McpAdapter, McpServer
 from atlas.infra.adapters.native import NativeAdapter
-from atlas.infra.db.repositories import McpServerRepo, MemoryRepo, RunRepo, RunSweep, SessionRepo
+from atlas.infra.db.repositories import AuditTrail, McpServerRepo, MemoryRepo, RunRepo, RunSweep, SessionRepo
 from atlas.infra.llm.base import LLMError
+from atlas.services.conversation import recall
 from atlas.services.executor import Run, RunContext
 from atlas.services.models import UserModels
 from atlas.services.planner import OutOfScope, PlanningError
@@ -73,13 +74,19 @@ class AssistantService:
     # ================================================================ commands (API side)
     async def chat(self, principal: Principal, session_id: str, text: str, *, wait: bool = False) -> dict[str, Any]:
         verdict = check_user_input(text)
-        if not verdict.allowed:
-            return {"status": "refused", "reply": verdict.reason or "I can't help with that.", "flags": verdict.flags}
         run_id = uuid.uuid4().hex[:16]
+        said = verdict.text or text
         async with self.c.db.session() as s:
-            await SessionRepo(s, principal.user_id).get_cache(session_id)       # ownership check
-            await RunRepo(s, principal.user_id).create(run_id, session_id, verdict.text,
-                                                       {"principal": principal.model_dump()})
+            uid = principal.user_id
+            await SessionRepo(s, uid).opened(session_id, said)                  # also the ownership check
+            await RunRepo(s, uid).create(run_id, session_id, said, {"principal": principal.model_dump()})
+            await AuditTrail(s, uid).add(run_id, session_id, [{"event": "message", "text": said, "flags": verdict.flags}])
+            if not verdict.allowed:    # refused, and kept: it's part of the chat and of the record
+                reply = verdict.reason or "I can't help with that."
+                await RunRepo(s, uid).save(run_id, "refused", {"reply": reply, "flags": verdict.flags})
+                await AuditTrail(s, uid).add(run_id, session_id, [{"event": "refused", "flags": verdict.flags}])
+        if not verdict.allowed:
+            return await self.view(principal, run_id)
         await self.c.queue.enqueue({"type": "start", "key": run_id, "job_id": f"{run_id}:start",
                                     "run_id": run_id, "principal": principal.model_dump()}, wait=wait)
         return await self.view(principal, run_id)
@@ -111,7 +118,7 @@ class AssistantService:
         async with self.c.db.session() as s:
             row = await RunRepo(s, principal.user_id).get(run_id)
         snap = row.snapshot or {}
-        out: dict[str, Any] = {"run_id": row.id, "status": row.status, "request": row.request}
+        out: dict[str, Any] = {"run_id": row.id, "status": row.status, "request": row.request, "session_id": row.session_id}
         if snap.get("plan"):
             out["goal"] = snap["plan"]["goal"]
             if snap["plan"].get("discovery"):
@@ -119,9 +126,10 @@ class AssistantService:
             out["plan"] = [{"id": n["id"], "type": n["type"], "tool": n.get("tool"), "deps": n["deps"],
                             "state": snap.get("state", {}).get(n["id"])} for n in snap["plan"]["nodes"]]
         for key in ("tool_calls", "llm_calls", "notes", "reply", "loaded_tools", "errors", "undo_report",
-                    "missing", "discovery"):
+                    "missing", "discovery", "flags"):
             if snap.get(key):
                 out[key] = snap[key]
+        out["can_undo"] = any(e.get("status") == "done" and e.get("compensate_tool") for e in snap.get("journal", []))
         if snap.get("pending"):
             p = snap["pending"]
             out["pending"] = {"kind": p["kind"], "node": p["node"], **p["payload"]}
@@ -188,26 +196,34 @@ class AssistantService:
         ctx = await self.context(s, principal, models, cache)
         cache.next_turn()
         recoveries = (row.snapshot or {}).get("recoveries", 0)
-        fresh = [t.name for t in await ctx.router.search(row.request, k=c.settings.tool_budget)]
+        recalled = await recall(s, uid, row.session_id, run_id, ctx.llm)
+        query = f"{recalled.last_request} {row.request}".strip()                # "send that to them" names nothing
+        fresh = [t.name for t in await ctx.router.search(query, k=c.settings.tool_budget)]
         loaded = cache.assemble(fresh)
         used_apps = {t.app for t in (ctx.tools.get(n) for n in cache.usage) if t}
         memory = await MemoryRepo(s, uid).all()
         await s.commit()                                           # don't hold a write lock while models think
         llm_before = ctx.llm.calls
         try:
-            plan = await c.planner.plan(ctx, row.request, memory, loaded=loaded, boost_apps=used_apps)
+            plan = await c.planner.plan(ctx, row.request, memory, loaded=loaded, boost_apps=used_apps,
+                                        history=recalled.prompt())
         except OutOfScope as e:
+            await AuditTrail(s, uid).add(run_id, row.session_id, [{"event": "out_of_scope", "reply": e.reply()}])
             await RunRepo(s, uid).save(run_id, "out_of_scope", {
                 "reply": e.reply(), "loaded_tools": loaded, "discovery": e.discovery,
                 "llm_calls": ctx.llm.calls - llm_before,
                 "missing": [{"need": g.need, "why": g.why, "closest": g.closest, "blocked": g.blocked} for g in e.gaps]})
             return
         except PlanningError as e:
+            await AuditTrail(s, uid).add(run_id, row.session_id, [{"event": "plan_refused", "errors": e.errors}])
             await RunRepo(s, uid).save(run_id, "failed", {"reply": "I couldn't make a safe plan for that.",
                                                          "errors": e.errors, "loaded_tools": loaded})
             return
         run = c.executor.start(principal, plan, row.session_id, memory, run_id=run_id)
         run.llm_calls, run.recoveries = ctx.llm.calls - llm_before, recoveries
+        run.audit.append({"event": "plan", "goal": plan.goal, "saw_history": plan.saw_history,
+                          "steps": [{"id": n.id, "type": n.type.value, "tool": n.tool, "args": n.args, "deps": n.deps}
+                                    for n in plan.nodes]})
         if plan.discovery:
             run.event("discovery", gaps=plan.discovery.get("gaps", []), added=plan.discovery.get("added", []))
             loaded = loaded + [t for t in plan.discovery.get("added", []) if t not in loaded]
@@ -245,6 +261,7 @@ class AssistantService:
         async def save(run: Run) -> None:
             async with lock, self.c.db.session() as s:
                 await RunRepo(s, run.principal.user_id).save(run.id, run.status, {**run.snapshot(), **extra})
+                await AuditTrail(s, run.principal.user_id).add(run.id, run.session_id, run.drain_audit())
             self.c.changes.notify(run.id)
         return save
 
@@ -314,6 +331,9 @@ class AssistantService:
                     extra: dict[str, Any]) -> None:
         uid = run.principal.user_id
         await RunRepo(s, uid).save(run.id, run.status, {**run.snapshot(), **extra})
+        if run.status != "running" and run.reply:
+            run.audit.append({"event": "reply", "status": run.status, "text": run.reply})
+        await AuditTrail(s, uid).add(run.id, run.session_id, run.drain_audit())
         await SessionRepo(s, uid).save_cache(run.session_id or "default", cache.to_dict())
         await self.c.policies.flush(s, uid, ctx.policy)
         recovered: list[str] = []

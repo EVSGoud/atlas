@@ -121,6 +121,18 @@ Resolution per role: the user's default profile → the server default from sett
   every 2 s, which catches cloud workers. Streams end after 5 minutes and the client reconnects, so an
   ended session also stops its streams.
 
+## Conversations, audit and encryption
+
+**A chat** is a `sessions` row, and its turns are its runs, so nothing is stored twice. The app lists chats and shows them again from `/v1/conversations`.
+
+**Context.** The planner gets a rolling summary plus the last 6 turns. At 10 unsummarised turns, the older ones fold into the summary with one small model call, which isn't charged to the run. If that call fails or its output looks like instructions, the old summary stays and older turns just drop out of context.
+
+**Recalled text is untrusted.** Earlier replies carry text from files and emails, so everything recalled is redacted, stripped of hidden characters, size-limited and fenced, and a turn that reads like instructions is left out. The planner used to see no tool output at all, so a plan made with history in view is marked: a value in it that the user didn't say in this message counts as outside data, and the outbound check applies to it.
+
+**Audit.** `audit_events` is append-only and records each message and guard verdict, plan, tool call with arguments and result, approval, answer, reply and refusal. Events are saved with the run, so they survive a crash up to the last save, and a side effect is logged before it starts. Secrets are redacted, and arguments and results are cut at 8,000 characters. Rows stay after a chat is deleted. Prompts sent to models aren't recorded.
+
+**Encryption at rest.** `SealedText` and `SealedJSON` columns are encrypted with `ATLAS_ENCRYPTION_KEY` (Fernet): run requests and snapshots, chat titles and summaries, memories, audit details and policy reasons. Credentials were already encrypted. Ids, statuses, timestamps, event and tool names stay readable, because they're what queries filter on. Rows from before this are encrypted at startup. Without the key this data can't be read, and it shows as a placeholder rather than stopping the app. `library.db` isn't covered yet.
+
 ## Durable runs
 
 A run is one JSON document (`runs.snapshot`), and only the job working on it writes to it. It's saved after each wave of steps, after every call with side effects, and at each undo.

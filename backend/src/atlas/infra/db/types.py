@@ -1,12 +1,67 @@
 """Column types that work on both SQLite (local) and Postgres (cloud)."""
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import numpy as np
-from sqlalchemy import LargeBinary
+from sqlalchemy import LargeBinary, Text
 from sqlalchemy.engine import Dialect
 from sqlalchemy.types import TypeDecorator, TypeEngine
+
+SEALED = "enc1:"
+UNREADABLE = "[can't be read: the encryption key has changed]"
+
+
+class SealedText(TypeDecorator[str]):
+    """Text encrypted in the database and plain in Python. Database.__init__ puts the cipher on the dialect, so each
+    engine uses its own key. A value without the prefix is from before encryption: it reads as it is, and
+    seal_existing() encrypts it at startup. A value that can't be decrypted reads as a placeholder: losing the key
+    shouldn't stop the app from starting."""
+
+    impl = Text
+    cache_ok = True
+
+    def _dumps(self, value: Any) -> str:
+        return str(value)
+
+    def _loads(self, text: str) -> Any:
+        return text
+
+    def _unreadable(self) -> Any:
+        return UNREADABLE
+
+    def process_bind_param(self, value: Any, dialect: Dialect) -> Any:
+        return None if value is None else SEALED + dialect.atlas_cipher.encrypt(self._dumps(value))  # type: ignore[attr-defined]
+
+    def process_result_value(self, value: Any, dialect: Dialect) -> Any:
+        if value is None:
+            return None
+        if not isinstance(value, str) or not value.startswith(SEALED):
+            return self._legacy(value)
+        try:
+            return self._loads(dialect.atlas_cipher.decrypt(value[len(SEALED):]))  # type: ignore[attr-defined]
+        except ValueError:
+            return self._unreadable()
+
+    def _legacy(self, value: Any) -> Any:
+        return value
+
+
+class SealedJSON(SealedText):
+    cache_ok = True
+
+    def _dumps(self, value: Any) -> str:
+        return json.dumps(value, default=str)
+
+    def _loads(self, text: str) -> Any:
+        return json.loads(text)
+
+    def _unreadable(self) -> Any:
+        return {}
+
+    def _legacy(self, value: Any) -> Any:
+        return json.loads(value) if isinstance(value, str) else value
 
 
 class VectorType(TypeDecorator[list[float]]):

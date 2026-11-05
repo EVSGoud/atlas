@@ -15,7 +15,8 @@ from atlas.core.errors import BadRequest
 
 # ---------------------------------------------------------------- credentials at rest
 class Cipher:
-    """Encrypts provider API keys and connection tokens before they touch the database."""
+    """Encrypts what shouldn't sit readable in the database: provider API keys, connection tokens, and through
+    SealedText everything people say and tools return."""
 
     def __init__(self, key: str) -> None:
         self._f = Fernet(key.encode())

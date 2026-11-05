@@ -1,13 +1,15 @@
-// Chat: send a request, then follow its run (plan, steps, approvals, questions, app sign-ins, undo).
+// Chat: your chats, sending a request, then following its run (plan, steps, approvals, questions, app sign-ins, undo).
 import { $, api, button, esc, store, stream, toast } from "../core.js";
 import { icon } from "../icons.js";
-import { appName, appTile, toolLabel } from "../ui.js";
+import { ago, appName, appTile, toolLabel } from "../ui.js";
 
 const FINAL = new Set(["done", "failed", "cancelled", "out_of_scope", "refused", "waiting", "expired"]);
 export const STATUS = { done: "good", waiting: "warn", failed: "bad", cancelled: "muted", out_of_scope: "info", refused: "bad", expired: "muted" };
 export const LABEL = { done: "Done", waiting: "Needs you", failed: "Failed", cancelled: "Cancelled", out_of_scope: "Can't do that", expired: "Expired",
                        refused: "Refused", running: "Running", planning: "Planning", queued: "Queued" };
-const conversation = store.get("atlas.session") || `web-${Math.random().toString(36).slice(2, 10)}`;
+const newId = () => `web-${Math.random().toString(36).slice(2, 10)}`;
+let conversation = store.get("atlas.session") || newId();
+let onScreen = null;                               // the chat whose messages are in the thread
 store.set("atlas.session", conversation);
 const runCards = new Map();
 const SUGGESTIONS = ["Find my lease and tell me the deposit", "Find the photo from the beach",
@@ -21,7 +23,69 @@ const grow = () => { const t = $("chat-input"); t.style.height = "auto"; t.style
 $("chat-input").addEventListener("input", grow);
 const started = () => { $("chat-empty").hidden = $("thread").children.length > 0; };
 
+function useChat(id) {
+  conversation = id;
+  onScreen = id;
+  store.set("atlas.session", id);
+  runCards.clear();
+  $("thread").innerHTML = "";
+  started();
+}
+
+function bubble(text) {
+  const b = document.createElement("div");
+  b.className = "msg-user";
+  b.textContent = text;
+  $("thread").append(b);
+}
+
+// Show a saved chat as it was; anything still working carries on updating.
+export async function openChat(id, runId) {
+  useChat(id);
+  let chat;
+  try { chat = await api(`/v1/conversations/${encodeURIComponent(id)}`); }
+  catch (e) {
+    if (e.status === 404) { if (conversation === id) useChat(newId()); } else toast(e.message);
+    return paintChats();
+  }
+  if (conversation !== id) return;                 // another chat was opened meanwhile
+  for (const run of chat.runs) {
+    bubble(run.request);
+    const card = cardFor(run.run_id);
+    paintRun(card, run, []);
+    if (!FINAL.has(run.status)) poll(run.run_id, card);
+  }
+  started();
+  paintChats();
+  const wanted = runCards.get(runId) || $("thread").lastElementChild;
+  if (wanted) wanted.scrollIntoView({ block: "end" });
+}
+
+let chats = [];
+function paintChats() {
+  $("chat-chats").innerHTML = chats.map((c) => `<div class="chat-row${c.id === conversation ? " active" : ""}" data-id="${esc(c.id)}">
+    <button type="button" class="open"><span>${esc(c.title)}</span><span class="muted small">${esc(ago(c.updated_at))}</span></button>
+    <button type="button" class="remove" aria-label="Delete this chat">${icon("trash")}</button></div>`).join("");
+}
+async function listChats() {
+  try { chats = await api("/v1/conversations"); paintChats(); } catch (e) { toast(e.message); }
+}
+$("chat-chats").addEventListener("click", async (e) => {
+  const row = e.target.closest(".chat-row");
+  if (!row) return;
+  if (!e.target.closest(".remove")) { if (row.dataset.id !== conversation) openChat(row.dataset.id); return; }
+  if (!confirm("Delete this chat? Its record in the audit log stays.")) return;
+  try {
+    await api(`/v1/conversations/${encodeURIComponent(row.dataset.id)}`, { method: "DELETE" });
+    if (row.dataset.id === conversation) useChat(newId());
+    await listChats();
+  } catch (err) { toast(err.message); }
+});
+$("chat-new").addEventListener("click", () => { useChat(newId()); paintChats(); $("chat-input").focus(); });
+
 export async function load() {
+  if (onScreen !== conversation) await openChat(conversation);
+  listChats();
   try {
     const profiles = await api("/v1/models");
     const main = profiles.find((p) => p.role === "main" && p.is_default) || profiles.find((p) => p.role === "main");
@@ -36,21 +100,19 @@ $("chat-form").addEventListener("submit", async (e) => {
   if (!text) return;
   $("chat-input").value = "";
   grow();
-  const bubble = document.createElement("div");
-  bubble.className = "msg-user";
-  bubble.textContent = text;
-  $("thread").append(bubble);
+  bubble(text);
   started();
   try {
     const run = await api("/v1/chat", { method: "POST", body: { session_id: conversation, message: text } });
     showRun(run.run_id, run);
+    listChats();
   } catch (err) { toast(err.message); }
 });
 $("chat-input").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("chat-form").requestSubmit(); }
 });
 
-export function showRun(runId, initial) {
+function cardFor(runId) {
   let card = runCards.get(runId);
   if (!card) {
     card = document.createElement("article");
@@ -59,6 +121,11 @@ export function showRun(runId, initial) {
     $("thread").append(card);
     started();
   }
+  return card;
+}
+
+function showRun(runId, initial) {
+  const card = cardFor(runId);
   if (initial) paintRun(card, initial, []);
   poll(runId, card);
   card.scrollIntoView({ block: "end", behavior: "smooth" });
@@ -106,7 +173,7 @@ function paintRun(card, run, trace) {
     ${events ? `<details class="trace"><summary>What happened (${trace.length} events)</summary><ol>${events}</ol></details>` : ""}`;
   const slot = card.querySelector(".pending-slot"), actions = card.querySelector(".actions");
   if (run.status === "waiting" && run.pending) slot.append(pendingBox(run));
-  if (["done", "failed", "expired"].includes(run.status) && (run.plan || []).length && !run.undo_report) {
+  if (["done", "failed", "expired"].includes(run.status) && run.can_undo && !run.undo_report) {
     actions.append(button("Undo what it changed", "ghost small", async () => {
       await api(`/v1/runs/${run.run_id}/undo?wait=true`, { method: "POST" }); poll(run.run_id, card);
     }));
