@@ -58,12 +58,14 @@ class ProviderBody(BaseModel):
 @router.get("/vault")
 async def list_vault(p: Principal = Depends(scoped("settings")), s: AsyncSession = DB,
                      c: Container = Depends(container)) -> list[dict[str, Any]]:
+    """GET /v1/vault: this person's credentials: kind, status, expiry and a masked hint."""
     return await c.connections.list(s, p.user_id)
 
 
 @router.put("/vault/{app}")
 async def put_secret(app: str, body: SecretBody, p: Principal = Depends(scoped("settings")),
                      s: AsyncSession = DB, c: Container = Depends(container)) -> dict[str, Any]:
+    """PUT /v1/vault/{app}: add or replace an API key or token; runs waiting for that app carry on."""
     if body.expires_at is not None and body.expires_at <= time.time():
         raise BadRequest("expires_at is in the past")
     await c.connections.save(s, p.user_id, app, kind=body.kind, secret=body.secret.strip(), label=body.label,
@@ -77,12 +79,14 @@ async def put_secret(app: str, body: SecretBody, p: Principal = Depends(scoped("
 @router.delete("/vault/{app}", status_code=204)
 async def delete_secret(app: str, p: Principal = Depends(scoped("settings")), s: AsyncSession = DB,
                         c: Container = Depends(container)) -> None:
+    """DELETE /v1/vault/{app}: remove an app's credential."""
     await c.connections.remove(s, p.user_id, app)
 
 
 @router.post("/vault/{app}/link")
 async def connect_link(app: str, p: Principal = Depends(scoped("settings")), s: AsyncSession = DB,
                        c: Container = Depends(container)) -> dict[str, Any]:
+    """POST /v1/vault/{app}/link: a signed link to connect an app (sign in, or paste a key), for a button."""
     how = "oauth" if app in await c.oauth.ready_providers(s) else "api_key"
     return {"app": app, "how": how, "connect_url": c.connections.link(p.user_id, app)}
 
@@ -90,12 +94,14 @@ async def connect_link(app: str, p: Principal = Depends(scoped("settings")), s: 
 @router.get("/vault/providers")
 async def list_providers(p: Principal = Depends(scoped("settings")), s: AsyncSession = DB,
                          c: Container = Depends(container)) -> list[dict[str, Any]]:
+    """GET /v1/vault/providers: the apps an admin has set up sign-in for."""
     return await c.oauth.listed(s)
 
 
 @router.put("/vault/providers/{app}")
 async def put_provider(app: str, body: ProviderBody, p: Principal = Depends(scoped("settings")),
                        s: AsyncSession = DB, c: Container = Depends(container)) -> dict[str, Any]:
+    """PUT /v1/vault/providers/{app}: an admin sets the OAuth client Atlas signs in to an app with."""
     if "admin" not in p.scopes:
         raise Forbidden("only admins can set up sign-in for an app")
     await c.oauth.configure(s, app, client_id=body.client_id, client_secret=body.client_secret,
@@ -132,6 +138,7 @@ def _where_page(c: Container, provider: Any, go: str) -> HTMLResponse:
 @router.get("/connect/{app}", response_model=None)
 async def connect_start(app: str, t: str = Query(...), go: bool = False, s: AsyncSession = DB,
                         c: Container = Depends(container)) -> RedirectResponse | HTMLResponse:
+    """GET /v1/connect/{app}: where a connect link leads: the app's sign-in page, or a form for a key."""
     try:
         user_id = c.connections.verify_link(t, app)
     except PermissionError as e:
@@ -154,6 +161,7 @@ async def connect_start(app: str, t: str = Query(...), go: bool = False, s: Asyn
 @router.post("/connect/{app}")
 async def connect_submit(app: str, t: str = Form(...), secret: str = Form(...), expires_days: str = Form(""),
                          s: AsyncSession = DB, c: Container = Depends(container)) -> HTMLResponse:
+    """POST /v1/connect/{app}: the key form's submit; runs waiting for that app carry on."""
     try:
         user_id = c.connections.verify_link(t, app)
     except PermissionError as e:
@@ -170,6 +178,7 @@ async def connect_submit(app: str, t: str = Form(...), secret: str = Form(...), 
 @router.get("/oauth/callback")
 async def oauth_callback(state: str = Query(""), code: str = Query(""), error: str = Query(""),
                          s: AsyncSession = DB, c: Container = Depends(container)) -> HTMLResponse:
+    """GET /v1/oauth/callback: an app's sign-in sends the browser back here; the tokens are saved and waiting runs carry on."""
     if error or not code:
         if error in CLIENT_GONE:
             if await c.oauth.forget_registration(s, await c.oauth.started_by(s, state)):

@@ -91,6 +91,8 @@ def _returns(card: ToolCard) -> str:
 
 
 def entry(card: ToolCard) -> str:
+    """One tool as the planner sees it: its names, what it does, its arguments (types, allowed values, defaults), an
+    example call and the fields it returns."""
     schema = card.input_schema or {}
     props: dict[str, Any] = schema.get("properties") or {}
     required = set(schema.get("required") or [])
@@ -112,6 +114,7 @@ def entry(card: ToolCard) -> str:
 
 
 def render(cards: list[ToolCard]) -> list[str]:
+    """The menu entries for these tools, each tool once."""
     seen: set[str] = set()
     out = []
     for c in cards:

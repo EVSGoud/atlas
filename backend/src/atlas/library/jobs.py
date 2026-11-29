@@ -29,12 +29,18 @@ log = logging.getLogger("atlas.library")
 class Engine(Protocol):
     """What the runner needs from the library (the Indexer has all of it)."""
 
-    def plan(self) -> list[Planned]: ...
-    def is_current(self, f: Planned) -> bool: ...
-    def index_file(self, p: Path, report: ScanReport, progress: Callable[[str], None] | None = None) -> None: ...
-    def index_path(self, path: Path, progress: Callable[[str], None] | None = None) -> ScanReport: ...
-    def prune(self, seen: set[str]) -> list[str]: ...
-    def remove_under(self, root: Path) -> int: ...
+    def plan(self) -> list[Planned]:
+        """The files a scan should look at, in order."""
+    def is_current(self, f: Planned) -> bool:
+        """Whether a planned file is already indexed as it is now."""
+    def index_file(self, p: Path, report: ScanReport, progress: Callable[[str], None] | None = None) -> None:
+        """Index one file into the report."""
+    def index_path(self, path: Path, progress: Callable[[str], None] | None = None) -> ScanReport:
+        """Index one path (a file that changed); the report."""
+    def prune(self, seen: set[str]) -> list[str]:
+        """Remove indexed files that weren't seen in the scan; their paths."""
+    def remove_under(self, root: Path) -> int:
+        """Remove everything indexed under a folder; how many files."""
 
 
 @dataclass
@@ -81,37 +87,45 @@ class IndexRunner:
 
     # ------------------------------------------------------------ control (any thread)
     def start(self) -> None:
+        """Start the indexing thread."""
         self._thread = threading.Thread(target=self._loop, name="library-indexer", daemon=True)
         self._thread.start()
 
     def stop(self, timeout: float = 10.0) -> None:
+        """Stop the indexing thread, waiting up to `timeout` seconds."""
         self._stop.set()
         self._run.set()
         if self._thread:
             self._thread.join(timeout)
 
     def scan(self) -> None:
+        """Ask for a scan."""
         self._cancel.clear()
         self._commands.put(("scan", None))
         self.on_state({"scan_pending": True})
 
     def remove(self, root: Path) -> None:
+        """Ask for everything under a folder to be removed from the index."""
         self._commands.put(("remove", root))
 
     def pause(self) -> None:
+        """Pause at the next file boundary."""
         self._run.clear()
         self.on_state({"paused": True})
 
     def resume(self) -> None:
+        """Carry on after a pause."""
         self._run.set()
         self.on_state({"paused": False})
 
     def cancel(self) -> None:
+        """Stop the current scan at the next file boundary."""
         self._cancel.set()
         self._run.set()
         self.on_state({"scan_pending": False, "paused": False})
 
     def touch(self, path: Path) -> None:
+        """Note that a file changed, to index it once it stops changing."""
         with self._lock:
             self._touched[str(path)] = time.monotonic()
 
@@ -120,13 +134,16 @@ class IndexRunner:
 
     @property
     def running(self) -> bool:
+        """Whether the indexing thread has started."""
         return self._thread is not None
 
     @property
     def paused(self) -> bool:
+        """Whether indexing is paused."""
         return not self._run.is_set()
 
     def snapshot(self) -> dict[str, Any]:
+        """The job's progress for the app: state, counts, batch and ETA."""
         out = asdict(self.progress)
         if self.paused and out["state"] in ("indexing", "idle", "planning"):
             out["state"] = "paused"
@@ -134,6 +151,7 @@ class IndexRunner:
 
     # ------------------------------------------------------------ the thread
     def engine(self) -> Engine:
+        """The indexing engine, opened (and its models loaded) on first use."""
         if self._engine is None:
             self.progress.state = "loading"
             self._engine = self.open_engine()

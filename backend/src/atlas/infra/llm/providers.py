@@ -53,12 +53,14 @@ class ModelConfig:
 
     @property
     def url(self) -> str:
+        """The provider's base address: the one configured, or the provider's default."""
         base = (self.base_url or DEFAULT_BASE.get(self.provider, "")).rstrip("/")
         if not base:
             raise LLMError(f"{self.provider} needs a base_url")
         return base
 
     def headers(self) -> dict[str, str]:
+        """The HTTP headers for the provider: its key, its version header, and any extra headers."""
         h = {k: v.replace("{api_key}", self.api_key) for k, v in self.extra_headers.items()}
         if self.provider == "anthropic":
             h.setdefault("x-api-key", self.api_key)
@@ -87,6 +89,7 @@ class ServiceAccountToken:
         self.token, self.expires = "", 0.0
 
     async def get(self) -> str:
+        """An access token from the service account, renewed shortly before it expires."""
         if self.token and time.time() < self.expires - 120:
             return self.token
         import jwt
@@ -118,6 +121,8 @@ class ChatProvider:
         self.last_usage: dict[str, Any] = {}       # tokens in/out of the last call, when the provider says
 
     async def json(self, *, system: str, user: str, schema: dict[str, Any], purpose: str = "respond") -> dict[str, Any]:
+        """Ask the model for a JSON answer in the schema, the provider's own way (tool calling, or JSON mode), and keep
+        its token counts."""
         p = self.cfg.provider
         self.last_usage = {}
         if p == "anthropic":
@@ -306,6 +311,7 @@ class RoleLLM:
 
     async def json(self, *, purpose: str, system: str, user: str, schema: dict[str, Any],
                    small: bool = False) -> dict[str, Any]:
+        """Ask the main or small model; if it's down, rate-limited or refusing its key, try the fallbacks in order."""
         self.calls += 1
         first = self.small if small else self.main
         chain = [first] + [f for f in self.fallbacks if f is not first]

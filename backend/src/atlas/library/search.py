@@ -29,6 +29,8 @@ class Searcher:
         self.store, self.hub = store, hub
 
     def search(self, query: str, k: int = 10, *, rerank: bool = True, candidates: int = 20) -> dict[str, Any]:
+        """Find files by what's in them: keywords, text meaning and image meaning merged, then reranked; each result
+        points inside its file."""
         t0 = time.time()
         q = query.strip()
         q_text = self.hub.embed_text([q], query=True)[0]

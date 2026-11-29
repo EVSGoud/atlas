@@ -12,10 +12,12 @@ from atlas.infra.db.types import SealedJSON, SealedText, VectorType
 
 
 def new_id() -> str:
+    """A new random id for a row."""
     return uuid.uuid4().hex
 
 
 def now() -> float:
+    """The time now, in seconds since the epoch."""
     return time.time()
 
 

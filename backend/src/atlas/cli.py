@@ -22,6 +22,7 @@ from atlas.core.config import get_settings
 
 
 def alembic_config(url: str) -> Any:
+    """The Alembic configuration for the migrations, pointed at a database URL."""
     from alembic.config import Config
     cfg = Config()
     cfg.set_main_option("script_location", "atlas.infra.db:migrations")
@@ -31,11 +32,13 @@ def alembic_config(url: str) -> Any:
 
 
 def migrate(url: str | None = None) -> None:
+    """Bring the database schema up to date (`atlas migrate`)."""
     from alembic import command
     command.upgrade(alembic_config(url or get_settings().database_url), "head")
 
 
 def serve(host: str, port: int, open_browser: bool = False) -> None:
+    """Run Atlas: the API and, on the desktop, the web app (`atlas serve`); optionally open the browser."""
     import uvicorn
 
     from atlas.api.app import LOOPBACK, create_app
@@ -79,6 +82,7 @@ def _open_when_ready(health: str, url: Any) -> None:
 
 
 def open_app() -> None:
+    """Open the running desktop app in the browser (`atlas open`)."""
     import webbrowser
 
     from atlas.services.desktop import read_launch_file
@@ -100,6 +104,7 @@ async def _create_admin(email: str, password: str) -> None:
 
 
 def library(args: Any) -> None:
+    """The `atlas library` commands: index folders, search, watch, and show stats."""
     import time
 
     from atlas.library import Library, LibraryConfig
@@ -134,6 +139,7 @@ def library(args: Any) -> None:
 
 
 def backup_or_restore(args: Any) -> None:
+    """`atlas backup` and `atlas restore`: save the data folder to a zip, or bring one back."""
     import os
     import time
     import zipfile
@@ -251,6 +257,7 @@ async def _enrich(only: list[str] | None, limit: int) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
+    """The `atlas` command line: parses the command and runs it."""
     parser = argparse.ArgumentParser(prog="atlas")
     sub = parser.add_subparsers(dest="cmd", required=True)
     sp = sub.add_parser("serve")

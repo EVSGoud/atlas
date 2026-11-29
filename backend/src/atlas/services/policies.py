@@ -14,6 +14,7 @@ RULE_KEYS = {"tool", "effect", "context", "when", "reason"}
 
 
 def rule_from_dict(d: dict[str, Any], *, layer: str, owner: str | None) -> Rule:
+    """A policy rule from its stored form. BadRequest for unknown fields or values."""
     unknown = set(d) - RULE_KEYS
     if unknown:
         raise BadRequest(f"unknown rule fields: {sorted(unknown)}")
@@ -33,6 +34,7 @@ def rule_from_dict(d: dict[str, Any], *, layer: str, owner: str | None) -> Rule:
 class PolicyService:
     # ---------------------------------------------------------------- the person's rules, as the settings screen shows
     async def rules(self, s: AsyncSession, user_id: str) -> list[dict[str, Any]]:
+        """The rules that apply to this person: the organisation's and their own."""
         return [{"id": r.id, "scope": "org" if r.user_id is None else "you", "rule": r.rule}
                 for r in await PolicyRepo(s, user_id).rules()]
 
@@ -45,6 +47,7 @@ class PolicyService:
         return (await PolicyRepo(s, user_id).add_rule(rule, org=org)).id
 
     async def delete_rule(self, s: AsyncSession, user_id: str, rule_id: str) -> None:
+        """Remove one of this person's rules."""
         await PolicyRepo(s, user_id).delete_rule(rule_id)
 
     async def decisions(self, s: AsyncSession, user_id: str) -> list[dict[str, Any]]:
@@ -54,6 +57,7 @@ class PolicyService:
 
     # ---------------------------------------------------------------- for a run
     async def engine_for(self, s: AsyncSession, user_id: str) -> PolicyEngine:
+        """This person's policy engine: the organisation's rules, their own rules, and the grants they've given."""
         repo = PolicyRepo(s, user_id)
         rules = [rule_from_dict(r.rule, layer="org" if r.user_id is None else "user", owner=r.user_id)
                  for r in await repo.rules()]
@@ -64,6 +68,7 @@ class PolicyService:
         return engine
 
     async def flush(self, s: AsyncSession, user_id: str, engine: PolicyEngine) -> None:
+        """Save what a run changed in the engine: grants given or used up, and the decisions made (the audit)."""
         repo = PolicyRepo(s, user_id)
         await repo.replace_grants([{"tool": g.tool + (f"#{g.scope}" if g.scope else ""), "lifetime": g.lifetime,
                                     "session_id": g.session_id}

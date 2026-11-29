@@ -26,6 +26,7 @@ def _picture(blob: bytes) -> Any:
 
 
 def docx(path: Path) -> dict[str, Any]:
+    """A Word document's metadata, sections (under their heading path), tables and pictures."""
     import docx as python_docx
     from docx.table import Table
     from docx.text.paragraph import Paragraph
@@ -57,6 +58,7 @@ def docx(path: Path) -> dict[str, Any]:
 
 
 def pptx(path: Path) -> dict[str, Any]:
+    """A PowerPoint deck's slides, each with its text, tables, speaker notes and pictures."""
     from pptx import Presentation
     from pptx.enum.shapes import MSO_SHAPE_TYPE
     prs = Presentation(str(path))
@@ -88,6 +90,7 @@ def pptx(path: Path) -> dict[str, Any]:
 
 
 def xlsx(path: Path, max_rows: int, rows_per_atom: int) -> dict[str, Any]:
+    """An Excel workbook's sheets, as blocks of rows (up to `max_rows` per sheet)."""
     import openpyxl
     wb = openpyxl.load_workbook(str(path), read_only=True, data_only=True)
     sheets = []

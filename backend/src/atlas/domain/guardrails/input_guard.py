@@ -18,6 +18,8 @@ class InputVerdict:
 
 
 def check_user_input(text: str) -> InputVerdict:
+    """Check a message before it reaches the planner: refused if too long, empty, or trying to override the rules;
+    otherwise cleaned of hidden and control characters, with any warning flags."""
     if len(text) > MAX_INPUT_CHARS:
         return InputVerdict(False, "", ["too-long"], f"message over {MAX_INPUT_CHARS} characters")
     flags = find_injections(text)

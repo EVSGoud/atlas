@@ -32,6 +32,7 @@ def topo_order(plan: Plan) -> list[str]:
 
 
 def ancestors(plan: Plan, node_id: str) -> set[str]:
+    """Every step this one depends on, directly or not."""
     out: set[str] = set()
     stack = list(plan.node(node_id).deps)
     while stack:
@@ -43,6 +44,8 @@ def ancestors(plan: Plan, node_id: str) -> set[str]:
 
 
 def validate(plan: Plan, principal: Principal, tools: ToolSet, policy: PolicyEngine) -> list[str]:
+    """What's wrong with a bound plan before it runs: repeated step ids, too many steps, dependencies that don't exist,
+    references to steps that don't come before, steps with no tool, and the data-flow checks. [] when it can run."""
     errors: list[str] = []
     ids = [n.id for n in plan.nodes]
     if len(ids) != len(set(ids)):

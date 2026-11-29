@@ -15,6 +15,8 @@ from atlas.domain.refs import refs_in
 
 
 def check_args(card: ToolCard, args: dict[str, Any]) -> list[str]:
+    """What's wrong with a step's arguments against its tool's input schema: missing, unknown, or the wrong type. []
+    when they fit."""
     schema = card.input_schema or {}
     props: dict[str, Any] = schema.get("properties") or {}
     problems: list[str] = []

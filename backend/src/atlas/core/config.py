@@ -161,10 +161,12 @@ class Settings(BaseSettings):
 
     @property
     def secure_cookies(self) -> bool:
+        """Whether cookies are marked Secure (the public address is https)."""
         return self.public_base_url.startswith("https://")
 
     @property
     def is_postgres(self) -> bool:
+        """Whether the database is Postgres (cloud) rather than SQLite (local)."""
         return self.database_url.startswith("postgresql")
 
 
@@ -223,6 +225,7 @@ class _Keychain:
         self.account = account
 
     def get(self) -> str | None:
+        """The key from the OS keychain, or None if there's no keychain or nothing stored."""
         try:
             import keyring
             return keyring.get_password(self.SERVICE, self.account)
@@ -230,6 +233,7 @@ class _Keychain:
             return None
 
     def put(self, value: str) -> bool:
+        """Store the key in the OS keychain; whether it's really there afterwards."""
         try:
             import keyring
             keyring.set_password(self.SERVICE, self.account, value)
@@ -242,4 +246,5 @@ class _Keychain:
 
 @lru_cache
 def get_settings() -> Settings:
+    """The settings, read once from the environment and .env."""
     return Settings()

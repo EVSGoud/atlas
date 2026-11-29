@@ -90,6 +90,8 @@ def check_contract(c: ToolContract) -> list[str]:
 
 
 def card_from_contract(c: ToolContract, owner: str, *, admin: bool = False) -> ToolCard:
+    """A tool card from a tool contract: risk (a tool may raise its own, only an admin may lower it), where each
+    argument goes, retries and undo."""
     guess = infer_risk(c.name, c.description, Risk.READ if c.method == "GET" else Risk.WRITE)
     risk = settled_risk(c.risk, guess, admin=admin)
     props = (c.input_schema.get("properties") or {})
@@ -124,6 +126,7 @@ def contract_from_card(card: ToolCard) -> dict[str, Any]:
 
 def cards_from_mcp(app: str, server_id: str, owner: str, listed: list[dict[str, Any]],
                    auth_ref: str | None) -> tuple[list[ToolCard], list[dict[str, Any]]]:
+    """Tool cards from an MCP server's tool list. A tool whose description hides instructions is refused and reported."""
     cards, rejected = [], []
     for t in listed:
         name, desc = t.get("name", ""), t.get("description", "") or ""
@@ -154,6 +157,7 @@ def _response_shape(op: dict[str, Any]) -> dict[str, Any] | None:
 
 def cards_from_openapi(app: str, owner: str, spec: dict[str, Any], base_url: str,
                        auth_ref: str | None) -> list[ToolCard]:
+    """Tool cards from an OpenAPI spec: one per operation that has an operationId."""
     cards = []
     for path, ops in (spec.get("paths") or {}).items():
         for method, op in ops.items():
@@ -413,6 +417,7 @@ class OnboardingService:
         return problems
 
     async def remove_tool(self, s: AsyncSession, user_id: str, tool_id: str, *, admin: bool) -> None:
+        """Remove a tool this person added (admins: a shared one). Built-in tools can't be removed."""
         row = await ToolRepo(s).get_visible(user_id, tool_id)
         if row.source == "native" or (row.owner_id is None and not admin):
             raise NotFound("tool not found")
@@ -421,6 +426,7 @@ class OnboardingService:
 
     async def add_openapi(self, s: AsyncSession, user_id: str, *, app: str, spec: dict[str, Any], base_url: str,
                           auth_ref: str | None, llm: LLM | None, embedder: Embedder) -> list[str]:
+        """Add every operation of an OpenAPI spec as tools, after checking the app name and the base address."""
         await self.check_app_name(s, app)
         check_outbound_url(base_url, allow_private=self.allow_private)
         cards = cards_from_openapi(app, user_id, spec, base_url, auth_ref)

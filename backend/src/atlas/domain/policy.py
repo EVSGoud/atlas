@@ -53,6 +53,7 @@ class Rule:
     reason: str = ""
 
     def matches(self, principal: Principal, card: ToolCard, args: dict[str, Any] | None) -> bool:
+        """Whether this rule applies to this call: the person, the tool name pattern, the context and the argument conditions."""
         if self.owner and self.owner != principal.user_id:
             return False
         if not fnmatch.fnmatch(card.name, self.tool):
@@ -67,6 +68,7 @@ class Rule:
 
     @property
     def unconditional(self) -> bool:
+        """Whether the rule applies whatever the arguments."""
         return not self.when
 
 
@@ -123,6 +125,7 @@ class PolicyEngine:
 
     @classmethod
     def from_yaml(cls, text: str) -> PolicyEngine:
+        """An engine from rules written in YAML."""
         raw = yaml.safe_load(text) or []
         return cls([Rule(tool=r["tool"], effect=Effect(r["effect"]), layer=r.get("layer", "user"),
                          owner=r.get("owner"), context=r.get("context", "any"),
@@ -139,6 +142,8 @@ class PolicyEngine:
     # ---- execute time ----
     def evaluate(self, principal: Principal, card: ToolCard, args: dict[str, Any],
                  session_id: str | None = None, *, record: bool = True) -> Decision:
+        """Allow, ask or deny for this call: the default for the tool's risk, then the rules that match, then any grant
+        the person gave; with the reasons, recorded for the audit."""
         default = DEFAULT_BY_RISK[card.risk]
         effect = default
         reasons = [f"default for {card.risk.value}: {default.value}"]

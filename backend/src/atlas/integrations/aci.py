@@ -59,6 +59,7 @@ def humanize(function_name: str) -> str:
 
 
 def risk_for(app: str, method: str, name: str, description: str) -> Risk:
+    """An imported tool's risk: from its HTTP method, then its name (payment apps are financial)."""
     method = method.upper()
     if method == "GET":
         return Risk.READ
@@ -71,6 +72,7 @@ def risk_for(app: str, method: str, name: str, description: str) -> Risk:
 
 
 def auth_scheme(app_json: dict[str, Any]) -> dict[str, Any] | None:
+    """How an ACI app signs requests (OAuth, or an API key in a header or query), or None."""
     schemes = app_json.get("security_schemes") or {}
     if "oauth2" in schemes:
         s = schemes["oauth2"]
@@ -115,6 +117,7 @@ def flatten(parameters: dict[str, Any]) -> tuple[dict[str, Any], dict[str, str],
 
 
 def cards_from_app(app_json: dict[str, Any], functions: list[dict[str, Any]], report: ImportReport) -> None:
+    """Tool cards for an ACI app's active, public REST functions, added to the report (others are skipped with the reason)."""
     app = app_json["name"].lower()
     scheme = auth_scheme(app_json)
     for fn in functions:

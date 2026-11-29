@@ -116,6 +116,7 @@ class JudgmentOut(Out):
         return "" if v is None else str(v)[:MAX_QUESTION_CHARS]
 
     def data(self) -> dict[str, Any]:
+        """The judgment's result fields, together with any extra fields the model added."""
         return {**(self.model_extra or {}), **self.result}
 
 

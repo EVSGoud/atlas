@@ -101,6 +101,7 @@ class Container:
         self._startup.append(fn)
 
     def on_shutdown(self, fn: Callable[[], None]) -> None:
+        """Register something a plugin needs to stop when Atlas shuts down."""
         self._shutdown.append(fn)
 
     async def handle_job(self, job: dict[str, Any]) -> None:
@@ -127,6 +128,7 @@ class Container:
             fn()
 
     async def shutdown(self) -> None:
+        """Stop plugins, wait for background jobs, stop local MCP programs, and close the database."""
         for fn in reversed(self._shutdown):
             fn()
         if isinstance(self.queue, InProcessQueue):

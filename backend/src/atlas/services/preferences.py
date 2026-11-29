@@ -29,6 +29,7 @@ class PreferenceService:
         self.settings = settings
 
     def defaults(self) -> Preferences:
+        """The server's settings, which are everyone's defaults."""
         return Preferences(tool_budget=self.settings.tool_budget, enrich="background",     # the server's own setting
                            max_tokens=self.settings.max_tokens_per_run)
 
@@ -37,6 +38,7 @@ class PreferenceService:
         return f"prefs:{user_id}"
 
     async def get(self, s: AsyncSession, user_id: str) -> Preferences:
+        """This person's settings: their saved choices over the defaults."""
         prefs = self.defaults()
         raw = await MetaRepo(s).get(self._key(user_id))
         if raw:
@@ -50,6 +52,7 @@ class PreferenceService:
         return prefs
 
     async def put(self, s: AsyncSession, user_id: str, changes: dict[str, Any]) -> Preferences:
+        """Change some of this person's settings, checked against the allowed values; the rest stay."""
         prefs = await self.get(s, user_id)
         for k, v in changes.items():
             if v is None:
@@ -70,6 +73,7 @@ class PreferenceService:
         return prefs
 
     def view(self, prefs: Preferences) -> dict[str, Any]:
+        """The settings as the app shows them, with the defaults, the allowed ranges and the choices."""
         d = self.defaults()
         limits = {k: [min(lo, getattr(d, k)), max(hi, getattr(d, k))] for k, (lo, hi) in LIMITS.items()}
         return {**asdict(prefs), "defaults": asdict(d), "limits": limits,

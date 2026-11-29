@@ -11,6 +11,7 @@ from atlas.services.search.tool_index import ToolIndex
 
 
 def card_terms(card: ToolCard) -> set[str]:
+    """The words a tool can be found by: its name, descriptions, capabilities and example requests."""
     text = " ".join([card.name.replace("__", " ").replace("_", " "), card.description, card.enriched_description,
                      *card.capabilities, *card.example_queries])
     return set(tokenize(text))
@@ -24,9 +25,11 @@ class ToolRouter:
         self._offerable = {c.name for c in tools.all() if policy.can_offer(principal, c)}
 
     def offerable(self, card: ToolCard) -> bool:
+        """Whether this person's rules let this tool be offered to the planner."""
         return card.name in self._offerable
 
     async def search(self, query: str, *, k: int = 8, boost_apps: set[str] | None = None) -> list[ToolCard]:
+        """The tools that best fit a query (keywords plus meaning), among those that may be offered."""
         return await self.index.search(self.s, self.tools, query, self.embedder, version=self.version, k=k,
                                        boost_apps=boost_apps, allowed=self._offerable)
 
@@ -35,6 +38,7 @@ class ToolRouter:
         return await self.index.search(self.s, self.tools, query, self.embedder, version=self.version, k=k)
 
     async def best(self, query: str, **kw) -> ToolCard | None:  # type: ignore[no-untyped-def]
+        """The single best tool for a query, or None."""
         hits = await self.search(query, k=1, **kw)
         return hits[0] if hits else None
 

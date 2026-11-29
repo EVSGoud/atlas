@@ -88,10 +88,12 @@ class ToolCard(BaseModel):
     binding: Binding
 
     def schema_hash(self) -> str:
+        """A short hash of what the tool says it does and takes: it changes when the tool does."""
         blob = json.dumps({"d": self.description, "s": self.input_schema}, sort_keys=True)
         return hashlib.sha256(blob.encode()).hexdigest()[:16]
 
     def search_text(self) -> str:
+        """All the words the tool can be found by, in one string."""
         return " ".join([
             self.name.replace("__", " ").replace("_", " "), self.app, self.description,
             self.enriched_description, " ".join(self.example_queries),
@@ -183,12 +185,14 @@ class Plan(BaseModel):
     menu: list[str] = Field(default_factory=list)               # the tools the planner had; a replan may use only these
 
     def node(self, node_id: str) -> PlanNode:
+        """A step by id; KeyError if there's none."""
         for n in self.nodes:
             if n.id == node_id:
                 return n
         raise KeyError(node_id)
 
     def descendants(self, node_id: str) -> set[str]:
+        """Every step that depends on this one, directly or not."""
         out: set[str] = set()
         frontier = [node_id]
         while frontier:
@@ -224,9 +228,11 @@ class ToolSet:
                 self._by_name[c.name] = c
 
     def get(self, name: str) -> ToolCard | None:
+        """A tool by name, or None."""
         return self._by_name.get(name)
 
     def all(self) -> list[ToolCard]:
+        """Every tool in the set."""
         return list(self._by_name.values())
 
     def __len__(self) -> int:

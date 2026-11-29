@@ -34,6 +34,7 @@ class LocalServerFailed(Exception):
 
 
 def check_command(command: list[str], env: dict[str, str] | None = None) -> None:
+    """Refuse a command or environment Atlas won't run: empty, or with shell characters (& | < > ^ " and line breaks)."""
     if not command or not command[0].strip():
         raise ValueError("give the program to run, e.g. [\"uvx\", \"mcp-server-fetch\"]")
     for part in command:
@@ -71,6 +72,7 @@ class LocalServers:
         self._lock = asyncio.Lock()
 
     def log_path(self, server_id: str) -> Path:
+        """Where a program's output is logged."""
         return self.log_dir / f"{server_id}.log"
 
     @contextlib.asynccontextmanager
@@ -171,6 +173,7 @@ class LocalServers:
         return f"{said}{f' (its last words: {tail})' if tail else ''}"
 
     def tail(self, server_id: str) -> str:
+        """The end of a program's log, to explain why it stopped."""
         try:
             text = self.log_path(server_id).read_text(encoding="utf-8", errors="replace")
         except OSError:
@@ -187,14 +190,17 @@ class LocalServers:
                 r.task.cancel()
 
     async def stop(self, server_id: str) -> None:
+        """Stop a program if it's running."""
         async with self._lock:
             r = self._running.pop(server_id, None)
             if r is not None:
                 await self._stop(r)
 
     def running(self) -> list[str]:
+        """The servers whose programs are running now."""
         return [k for k, r in self._running.items() if r.session is not None and not r.done.is_set()]
 
     async def close(self) -> None:
+        """Stop every program Atlas started (when Atlas stops)."""
         for server_id in list(self._running):
             await self.stop(server_id)

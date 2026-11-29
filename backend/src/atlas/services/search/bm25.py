@@ -17,6 +17,7 @@ class BM25Index:
         self.df: Counter = Counter()
 
     def upsert(self, doc_id: str, text: str) -> None:
+        """Index a document's words, replacing it if it was there."""
         if doc_id in self.docs:
             self.remove(doc_id)
         toks = tokenize(text)
@@ -27,6 +28,7 @@ class BM25Index:
             self.df[term] += 1
 
     def remove(self, doc_id: str) -> None:
+        """Take a document out of the index."""
         tf = self.docs.pop(doc_id, None)
         self.lengths.pop(doc_id, None)
         if tf:
@@ -36,6 +38,7 @@ class BM25Index:
                     del self.df[term]
 
     def search(self, query: str, allowed: set[str] | None = None, k: int = 30) -> list[tuple[str, float]]:
+        """The documents that best match a query by keywords, best first, optionally only among `allowed`."""
         q = tokenize(query)
         if not q or not self.docs:
             return []

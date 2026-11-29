@@ -22,6 +22,7 @@ def _to_text(data: Any) -> str:
 
 
 def inspect_tool_output(data: Any) -> OutputVerdict:
+    """Check what a tool returned: text that looks like instructions quarantines the whole result."""
     text = _to_text(data)
     flags = find_injections(text)
     if flags:

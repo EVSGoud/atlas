@@ -39,6 +39,7 @@ class AnswerBody(BaseModel):
 @router.post("/chat")
 async def chat(body: ChatBody, wait: bool = False, p: Principal = Depends(scoped("chat")),
                c: Container = Depends(container), rl: RateLimiter = Depends(limiter)) -> dict[str, Any]:
+    """POST /v1/chat: send a message. The run starts in the background; the answer is its id and status at once."""
     await rl.check(p.user_id, "chat")
     return await c.assistant.chat(p, body.session_id, body.message, wait=wait)
 
@@ -46,11 +47,13 @@ async def chat(body: ChatBody, wait: bool = False, p: Principal = Depends(scoped
 @router.get("/runs")
 async def list_runs(p: Principal = Depends(scoped("runs")), s: AsyncSession = DB,
                     c: Container = Depends(container)) -> list[dict[str, Any]]:
+    """GET /v1/runs: every request this person has sent, newest first."""
     return await c.chats.runs(s, p.user_id)
 
 
 @router.get("/runs/{run_id}")
 async def get_run(run_id: str, p: Principal = Depends(scoped("runs")), c: Container = Depends(container)) -> dict[str, Any]:
+    """GET /v1/runs/{id}: one run: its plan, the state of each step, what it's waiting for, and the reply."""
     return await c.assistant.view(p, run_id)
 
 
@@ -83,18 +86,21 @@ async def get_flow(run_id: str, p: Principal = Depends(scoped("runs")), s: Async
 @router.get("/runs/{run_id}/trace")
 async def get_trace(run_id: str, p: Principal = Depends(scoped("runs")),
                     c: Container = Depends(container)) -> list[dict[str, Any]]:
+    """GET /v1/runs/{id}/trace: the run's event log, step by step."""
     return await c.assistant.trace(p, run_id)
 
 
 @router.post("/runs/{run_id}/approve")
 async def approve(run_id: str, body: ApproveBody, wait: bool = False, p: Principal = Depends(scoped("runs")),
                   c: Container = Depends(container)) -> dict[str, Any]:
+    """POST /v1/runs/{id}/approve: approve (or reject, per step or item) what a paused run is waiting to do."""
     return await c.assistant.command(p, run_id, "approve", body.model_dump(), wait=wait)
 
 
 @router.post("/runs/{run_id}/answer")
 async def answer(run_id: str, body: AnswerBody, wait: bool = False, p: Principal = Depends(scoped("runs")),
                  c: Container = Depends(container)) -> dict[str, Any]:
+    """POST /v1/runs/{id}/answer: answer a run's question (Atlas's, or a tool's), or say an app is connected."""
     return await c.assistant.command(p, run_id, "answer", body.model_dump(), wait=wait)
 
 
@@ -109,4 +115,5 @@ async def stop(run_id: str, wait: bool = False, p: Principal = Depends(scoped("r
 @router.post("/runs/{run_id}/undo")
 async def undo(run_id: str, wait: bool = False, p: Principal = Depends(scoped("runs")),
                c: Container = Depends(container)) -> dict[str, Any]:
+    """POST /v1/runs/{id}/undo: undo what a finished run changed, where the tools can."""
     return await c.assistant.command(p, run_id, "undo", {}, wait=wait)

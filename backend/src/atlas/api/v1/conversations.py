@@ -14,12 +14,14 @@ router = APIRouter(tags=["conversations"])
 @router.get("/conversations")
 async def list_conversations(p: Principal = Depends(scoped("runs")), s: AsyncSession = DB,
                              c: Container = Depends(container)) -> list[dict[str, Any]]:
+    """GET /v1/conversations: this person's chats, newest first."""
     return await c.chats.of(s, p.user_id)
 
 
 @router.get("/conversations/{session_id}")
 async def get_conversation(session_id: str, p: Principal = Depends(scoped("runs")), c: Container = Depends(container),
                            s: AsyncSession = DB) -> dict[str, Any]:
+    """GET /v1/conversations/{id}: one chat and its latest runs."""
     row, run_ids = await c.chats.open(s, p.user_id, session_id)
     return {"id": row.id, "title": row.title, "runs": [await c.assistant.view(p, r) for r in run_ids]}
 

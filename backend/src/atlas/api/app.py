@@ -39,6 +39,8 @@ def _hostname(value: str) -> str:
 
 
 def create_app(c: Container, *, limiter: RateLimiter | None = None, run_startup: bool = True) -> FastAPI:
+    """Build the FastAPI app around a container: security headers, error handling, the /v1 routes, the web app at /app
+    on the desktop, and the startup and shutdown of the container and the run sweeper."""
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         sweeper = None

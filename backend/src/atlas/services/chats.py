@@ -14,6 +14,7 @@ MAX_RUNS_SHOWN = 100
 
 class ChatService:
     async def of(self, s: AsyncSession, user_id: str) -> list[dict[str, Any]]:
+        """This person's chats, newest first, each with a title (the first message, for older chats)."""
         repo, runs = SessionRepo(s, user_id), RunRepo(s, user_id)
         out = []
         for row in await repo.list():
@@ -44,6 +45,7 @@ class ChatService:
         await SessionRepo(s, user_id).delete(session_id)
 
     async def runs(self, s: AsyncSession, user_id: str) -> list[dict[str, Any]]:
+        """Every run this person has sent, newest first."""
         return [{"run_id": r.id, "session_id": r.session_id, "status": r.status, "request": r.request,
                  "created_at": r.created_at} for r in await RunRepo(s, user_id).list()]
 

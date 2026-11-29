@@ -101,6 +101,8 @@ class AssistantService:
     # ================================================================ context
     async def context(self, s: AsyncSession, principal: Principal, models: UserModels,
                       cache: SessionToolCache | None = None) -> RunContext:
+        """Everything one run may use, for one person: their tools, rules, tool router, model, adapters (MCP, HTTP,
+        native) and credentials."""
         uid = principal.user_id
         c = self.c
         tools = await c.catalog.toolset(s, uid)
@@ -121,6 +123,7 @@ class AssistantService:
 
     # ================================================================ commands (API side)
     async def chat(self, principal: Principal, session_id: str, text: str, *, wait: bool = False) -> dict[str, Any]:
+        """Take a message: check it, save it as a queued run (or a refused one), and queue the job that plans and runs it."""
         verdict = check_user_input(text)
         run_id = uuid.uuid4().hex[:16]
         said = verdict.text or text
@@ -144,6 +147,8 @@ class AssistantService:
 
     async def command(self, principal: Principal, run_id: str, action: str, payload: dict[str, Any],
                       *, wait: bool = False) -> dict[str, Any]:
+        """Approve, answer, stop or undo a run. A live answer goes straight to a waiting tool; anything else is checked
+        against what the run is waiting for, then queued."""
         if action == "answer":
             for value in [payload.get("text", ""), *(payload.get("fields") or {}).values()]:
                 verdict = check_user_input(str(value))
@@ -190,6 +195,8 @@ class AssistantService:
         return await self.view(principal, run_id)
 
     async def view(self, principal: Principal, run_id: str) -> dict[str, Any]:
+        """A run as the app shows it: status, plan and step states, what it's waiting for (and until when), reply, notes
+        and timings."""
         async with self.c.db.session() as s:
             row = await RunRepo(s, principal.user_id).get(run_id)
         snap = row.snapshot or {}
@@ -215,11 +222,14 @@ class AssistantService:
         return out
 
     async def trace(self, principal: Principal, run_id: str) -> list[dict[str, Any]]:
+        """A run's event log, for its owner."""
         async with self.c.db.session() as s:
             return list(((await RunRepo(s, principal.user_id).get(run_id)).snapshot or {}).get("trace", []))
 
     # ================================================================ jobs (worker side)
     async def handle_job(self, job: dict[str, Any]) -> None:
+        """Run one background job (start, resume, recover, read a server's tools…), with a heartbeat while it works, and
+        tell the live view when it's done."""
         beat = asyncio.create_task(self._heartbeat(job["run_id"])) if "run_id" in job else None
         try:
             await self._handle_job(job)
@@ -470,6 +480,7 @@ class AssistantService:
             await self.sweep()
 
     async def sweep(self, abandoned_after: float = ABANDONED_S) -> None:
+        """One pass of the sweeper: pick up runs whose worker died, and expire pauses nobody answered."""
         try:
             await self._pick_up_abandoned(abandoned_after)
             await self._expire_paused()

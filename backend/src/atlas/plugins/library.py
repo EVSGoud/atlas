@@ -20,6 +20,7 @@ class _Tools:
         self.manager = manager
 
     def get(self) -> Any:
+        """The library, once it has folders and its models can load. ToolError otherwise, saying what to do."""
         if not self.manager.store.folders:
             raise ToolError("no library folders yet: add some on the Library screen", 501)
         try:
@@ -29,6 +30,7 @@ class _Tools:
 
 
 def register(container) -> LibraryManager:  # type: ignore[no-untyped-def]
+    """The plugin's entry point: the file library and its tools, in local mode only."""
     st = container.settings
     if st.mode != "local":
         raise RuntimeError("atlas.plugins.library indexes this machine's files; it only loads in local mode")
@@ -41,6 +43,7 @@ def register(container) -> LibraryManager:  # type: ignore[no-untyped-def]
 
 
 def register_tools(reg: NativeRegistry, lazy: Any) -> None:
+    """Register the library's tools: search files by content, and the indexing status."""
     @reg.tool(
         "library", "search",
         "Finds files by what is INSIDE them, in the folders the user added to the library: documents, PDFs and "

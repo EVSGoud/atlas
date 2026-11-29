@@ -45,6 +45,7 @@ class LibraryManager:
 
     # ------------------------------------------------------------ lifecycle
     def start(self) -> None:
+        """Start background indexing and watching for changes, as the preferences say."""
         if self.unavailable:
             return
         self.runner.start()
@@ -55,6 +56,7 @@ class LibraryManager:
         self._watch()
 
     def stop(self) -> None:
+        """Stop watching and indexing."""
         if self._observer is not None:
             self._observer.stop()
             self._observer.join(timeout=5)
@@ -75,6 +77,7 @@ class LibraryManager:
 
     # ------------------------------------------------------------ what the UI shows
     def overview(self) -> dict[str, Any]:
+        """Everything the Library screen shows: folders with their counts, preferences, the job's progress."""
         counts, job = self._indexed_counts(), self.runner.snapshot()
         return {"available": not self.unavailable, "reason": self.unavailable,
                 "folders": [{**asdict(f), "indexed": counts.get(f.id)} for f in self.store.folders],
@@ -83,12 +86,14 @@ class LibraryManager:
                 "device": job.get("device") or (self._lib.hub.device if self._lib is not None else None)}
 
     def failures(self) -> list[dict[str, Any]]:
+        """Files that couldn't be indexed, and why."""
         if self._lib is None:
             return []
         return [{"path": f.path, "error": f.error, "at": f.indexed_at}
                 for f in self._lib.store.files() if f.status == "failed"]
 
     def suggestions(self) -> list[dict[str, Any]]:
+        """Usual folders on this computer worth indexing (Documents, Pictures…), and whether each is added."""
         home = Path.home()
         taken = [f.root for f in self.store.folders]
         return [{"path": str(home / name), "name": name, "added": (home / name).resolve() in taken}
@@ -108,6 +113,7 @@ class LibraryManager:
 
     def estimate(self, path: str, kinds: list[str] | None = None, exclude: list[str] | None = None,
                  max_files: int | None = None) -> dict[str, Any]:
+        """How many files of each kind a folder has, and roughly how long indexing it would take."""
         root = check_folder(path, self.store.folders, self.settings.data_dir)
         f = Folder(path=str(root), kinds=_kinds(kinds), exclude=exclude or [], max_files=max_files)
         from atlas.library.config import LibraryConfig
@@ -117,6 +123,7 @@ class LibraryManager:
     # ------------------------------------------------------------ changes
     def add_folder(self, path: str, *, kinds: list[str] | None = None, exclude: list[str] | None = None,
                    max_files: int | None = None, max_file_mb: int | None = None, scan: bool = True) -> Folder:
+        """Add a folder to index, with its rules, and start scanning it."""
         self._require()
         root = check_folder(path, self.store.folders, self.settings.data_dir)
         folder = Folder(path=str(root), kinds=_kinds(kinds), exclude=exclude or [], max_files=max_files,
@@ -128,6 +135,7 @@ class LibraryManager:
         return folder
 
     def update_folder(self, folder_id: str, changes: dict[str, Any], *, scan: bool = True) -> Folder:
+        """Change a folder's file kinds, exclusions or limits, and rescan."""
         folder = self._folder(folder_id)
         for key in ("kinds", "exclude", "max_files", "max_file_mb"):
             if key in changes:
@@ -138,6 +146,7 @@ class LibraryManager:
         return folder
 
     def remove_folder(self, folder_id: str, *, forget: bool = True) -> None:
+        """Stop indexing a folder; by default, also remove what was indexed from it."""
         folder = self._folder(folder_id)
         self.store.folders.remove(folder)
         self._changed()
@@ -145,6 +154,7 @@ class LibraryManager:
             self.runner.remove(folder.root)
 
     def set_preferences(self, changes: dict[str, Any]) -> Preferences:
+        """Change how indexing runs (gentle or fast, only on power, watching, rescan interval)."""
         prefs = self.store.prefs
         for key, value in changes.items():
             if key in Preferences.__dataclass_fields__ and value is not None:

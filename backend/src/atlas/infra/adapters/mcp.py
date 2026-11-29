@@ -82,6 +82,8 @@ def asking(ask: Any, server: str) -> Any:
 
 @contextlib.asynccontextmanager
 async def mcp_session(url: str, headers: dict[str, str] | None = None, on_question: Any = None) -> AsyncIterator[Any]:
+    """An open session with a remote MCP server (Streamable HTTP), with these headers. A refused request is raised with
+    its HTTP status kept; `on_question` takes the server's questions to the person."""
     from mcp import ClientSession
     headers = headers or {}
     asks = {"elicitation_callback": on_question} if on_question else {}
@@ -187,6 +189,7 @@ def explain(error: BaseException) -> str:
 
 
 def read_status(message: str) -> int | None:
+    """The HTTP status an error message implies ("401 Unauthorized" → 401), or None."""
     for rx, code in _SAYS:
         if rx.search(message):
             return code
@@ -216,6 +219,7 @@ class McpAdapter:
         self.local = local
 
     def register_server(self, server: McpServer) -> None:
+        """Let this adapter call the server's tools."""
         self.servers[server.server_id] = server
 
     def _open(self, srv: McpServer, headers: dict[str, str] | None,
@@ -246,6 +250,8 @@ class McpAdapter:
         return out
 
     async def call(self, card: ToolCard, args: dict[str, Any], ctx: CallContext) -> ToolResult:
+        """Call a tool on its MCP server, as the person: signed in where the server needs it, the address checked, the
+        answer capped in size, and the server's questions passed to the person."""
         b = card.binding
         srv = self.servers.get(b.server_id or "")
         if srv is None:

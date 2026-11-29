@@ -10,6 +10,8 @@ MAX_DESCRIPTION_CHARS = 2_000
 
 
 def scan_tool_description(name: str, description: str, input_schema: dict[str, Any]) -> list[str]:
+    """What's suspicious in a tool's definition (tool poisoning): hidden instructions in its description or its
+    arguments' descriptions, or a description far too long."""
     findings = []
     if len(description) > MAX_DESCRIPTION_CHARS:
         findings.append("description-too-long")

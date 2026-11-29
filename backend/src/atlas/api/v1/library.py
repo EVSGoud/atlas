@@ -19,6 +19,7 @@ owner = scoped("admin")              # the library indexes this computer's files
 
 
 def manager(c: Container = Depends(container), _: Principal = Depends(owner)) -> LibraryManager:
+    """The file library, for its owner in local mode only."""
     if c.library is None:
         raise NotFound("the file library runs in local mode with atlas.plugins.library", code="library_off")
     return c.library  # type: ignore[no-any-return]
@@ -68,6 +69,7 @@ def _checked(fn: Any, *args: Any, **kw: Any) -> Any:
 
 @router.get("")
 async def overview(lib: LibraryManager = Depends(manager)) -> dict[str, Any]:
+    """GET /v1/library: the folders, the indexing job and the preferences."""
     return lib.overview()
 
 
@@ -88,21 +90,25 @@ async def events(request: Request, lib: LibraryManager = Depends(manager)) -> St
 
 @router.get("/suggestions")
 async def suggestions(lib: LibraryManager = Depends(manager)) -> list[dict[str, Any]]:
+    """GET /v1/library/suggestions: folders worth indexing on this computer (Documents, Pictures…)."""
     return lib.suggestions()
 
 
 @router.get("/browse")
 async def browse(path: str | None = None, lib: LibraryManager = Depends(manager)) -> dict[str, Any]:
+    """GET /v1/library/browse: the sub-folders of a folder, for the folder picker."""
     return _checked(lib.browse, path)  # type: ignore[no-any-return]
 
 
 @router.post("/estimate")
 async def estimate(body: Estimate, lib: LibraryManager = Depends(manager)) -> dict[str, Any]:
+    """POST /v1/library/estimate: how many files a folder has and how long indexing it would take."""
     return _checked(lib.estimate, body.path, body.kinds, body.exclude, body.max_files)  # type: ignore[no-any-return]
 
 
 @router.post("/folders", status_code=201)
 async def add_folder(body: FolderIn, lib: LibraryManager = Depends(manager)) -> dict[str, Any]:
+    """POST /v1/library/folders: add a folder to index, with its file kinds and limits."""
     f = _checked(lib.add_folder, body.path, kinds=body.kinds, exclude=body.exclude, max_files=body.max_files,
                  max_file_mb=body.max_file_mb, scan=body.scan)
     return {"id": f.id, "path": f.path, "kinds": f.kinds}
@@ -110,17 +116,20 @@ async def add_folder(body: FolderIn, lib: LibraryManager = Depends(manager)) -> 
 
 @router.patch("/folders/{folder_id}")
 async def update_folder(folder_id: str, body: FolderPatch, lib: LibraryManager = Depends(manager)) -> dict[str, Any]:
+    """PATCH /v1/library/folders/{id}: change a folder's file kinds, exclusions or limits."""
     f = _checked(lib.update_folder, folder_id, body.model_dump(exclude_unset=True, exclude={"scan"}), scan=body.scan)
     return {"id": f.id, "path": f.path, "kinds": f.kinds, "exclude": f.exclude, "max_files": f.max_files}
 
 
 @router.delete("/folders/{folder_id}", status_code=204)
 async def remove_folder(folder_id: str, forget: bool = True, lib: LibraryManager = Depends(manager)) -> None:
+    """DELETE /v1/library/folders/{id}: stop indexing a folder, and by default forget what was indexed from it."""
     _checked(lib.remove_folder, folder_id, forget=forget)
 
 
 @router.put("/preferences")
 async def preferences(body: PrefsIn, lib: LibraryManager = Depends(manager)) -> dict[str, Any]:
+    """PUT /v1/library/preferences: how indexing runs (gentle or fast, only on power, watching for changes)."""
     from dataclasses import asdict
     return asdict(lib.set_preferences(body.model_dump(exclude_none=True)))
 
@@ -138,4 +147,5 @@ async def control(action: str, lib: LibraryManager = Depends(manager)) -> dict[s
 
 @router.get("/failures")
 async def failures(lib: LibraryManager = Depends(manager)) -> list[dict[str, Any]]:
+    """GET /v1/library/failures: files that couldn't be indexed, and why."""
     return lib.failures()

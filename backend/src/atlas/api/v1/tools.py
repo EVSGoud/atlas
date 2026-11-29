@@ -83,6 +83,7 @@ async def register_tool(body: ToolBody, p: Principal = Depends(scoped("tools:wri
 async def search_tools(q: str = Query(min_length=1, max_length=500), k: int = Query(8, ge=1, le=30),
                        p: Principal = Depends(scoped("tools:read")), s: AsyncSession = DB,
                        c: Container = Depends(container)) -> list[dict[str, Any]]:
+    """GET /v1/tools/search: the tools that best fit a request, as the planner would find them."""
     models = await c.models.for_user(s, p.user_id)
     router_ = ToolRouter(session=s, index=c.index, tools=await c.catalog.toolset(s, p.user_id), embedder=models.embedder,
                          policy=await c.policies.engine_for(s, p.user_id), principal=p,
@@ -93,6 +94,7 @@ async def search_tools(q: str = Query(min_length=1, max_length=500), k: int = Qu
 @router.patch("/{tool_id}")
 async def set_enabled(tool_id: str, body: EnableBody, p: Principal = Depends(scoped("tools:write")),
                       s: AsyncSession = DB, c: Container = Depends(container)) -> dict[str, Any]:
+    """PATCH /v1/tools/{id}: turn a tool on or off for this person."""
     await c.catalog.set_enabled(s, p.user_id, tool_id, body.enabled)
     return {"id": tool_id, "enabled": body.enabled}
 
@@ -100,18 +102,21 @@ async def set_enabled(tool_id: str, body: EnableBody, p: Principal = Depends(sco
 @router.delete("/{tool_id}", status_code=204)
 async def remove_tool(tool_id: str, p: Principal = Depends(scoped("tools:write")), s: AsyncSession = DB,
                       c: Container = Depends(container)) -> None:
+    """DELETE /v1/tools/{id}: remove a tool this person added (admins: a shared one)."""
     await c.onboarding.remove_tool(s, p.user_id, tool_id, admin="admin" in p.scopes)
 
 
 @router.get("/servers")
 async def list_servers(p: Principal = Depends(scoped("tools:read")), s: AsyncSession = DB,
                        c: Container = Depends(container)) -> list[dict[str, Any]]:
+    """GET /v1/tools/servers: this person's MCP servers and their status."""
     return await c.servers.of(s, p.user_id)
 
 
 @router.post("/servers", status_code=202)
 async def add_server(body: McpBody, wait: bool = False, p: Principal = Depends(scoped("tools:write")),
                      c: Container = Depends(container), rl: RateLimiter = Depends(limiter)) -> dict[str, Any]:
+    """POST /v1/tools/servers: add an MCP server by address, or a program on this computer (approved first)."""
     await rl.check(p.user_id, "tools")
     return await c.servers.add(p, app=body.app, url=body.url, command=body.command, env=body.env,
                                auth_ref=body.auth_ref, approved=body.approved, wait=wait)
@@ -148,6 +153,7 @@ async def add_from_registry(body: RegistryAddBody, wait: bool = False, p: Princi
 @router.post("/servers/{server_id}/refresh", status_code=202)
 async def refresh_server(server_id: str, wait: bool = False, p: Principal = Depends(scoped("tools:write")),
                          c: Container = Depends(container)) -> dict[str, str]:
+    """POST /v1/tools/servers/{id}/refresh: read a server's tools again."""
     return await c.servers.refresh(p, server_id, wait=wait)
 
 
@@ -175,12 +181,14 @@ async def set_sign_in_app(server_id: str, body: SignInAppBody, p: Principal = De
 @router.delete("/servers/{server_id}", status_code=204)
 async def delete_server(server_id: str, p: Principal = Depends(scoped("tools:write")), s: AsyncSession = DB,
                         c: Container = Depends(container)) -> None:
+    """DELETE /v1/tools/servers/{id}: remove a server, its tools and its sign-in."""
     await c.servers.remove(s, p.user_id, server_id)
 
 
 @router.post("/openapi", status_code=201)
 async def add_openapi(body: OpenApiBody, p: Principal = Depends(scoped("tools:write")), s: AsyncSession = DB,
                       c: Container = Depends(container)) -> dict[str, Any]:
+    """POST /v1/tools/openapi: add every operation of an OpenAPI spec as tools."""
     models = await c.models.for_user(s, p.user_id)
     names = await c.onboarding.add_openapi(s, p.user_id, app=body.app, spec=body.spec, base_url=body.base_url,
                                            auth_ref=body.auth_ref, llm=models.llm, embedder=models.embedder)

@@ -44,6 +44,7 @@ class Turn:
     tools: list[str] = field(default_factory=list)
 
     def text(self) -> str:
+        """The turn as the planner reads it: what the person asked, and what Atlas answered (and which tools it used)."""
         used = f" (used {', '.join(self.tools)})" if self.tools else ""
         return f"User: {self.request}\nAtlas{used}: {self.reply}"
 
@@ -55,9 +56,11 @@ class Recalled:
 
     @property
     def last_request(self) -> str:
+        """The person's previous message, so a follow-up like "send that to them" can be searched with it."""
         return self.turns[-1].request if self.turns else ""
 
     def prompt(self) -> str:
+        """The summary and recent turns, fenced as untrusted, for the planner's prompt; "" for a new chat."""
         if not self.summary and not self.turns:
             return ""
         parts = ([f"Summary of earlier messages: {self.summary}"] if self.summary else []) + [t.text() for t in self.turns]

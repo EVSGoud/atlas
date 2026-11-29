@@ -37,6 +37,8 @@ def returns_schema(node: PlanNode) -> dict[str, Any] | None:
 
 
 def check(plan: Plan, tools: ToolSet) -> list[str]:
+    """What's wrong with a plan's data flow before it runs: references to fields a step doesn't return, loops over
+    something that isn't a list. [] when it's fine."""
     errors: list[str] = []
     for n in plan.nodes:
         if n.foreach is not None:

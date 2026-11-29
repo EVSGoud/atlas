@@ -60,6 +60,7 @@ class Registry:
         return sorted(live, key=lambda o: -rank(o, q))[:limit]
 
     async def entry(self, name: str) -> dict[str, Any]:
+        """A server's latest entry in the registry."""
         data = await self._get(f"/v0/servers/{quote(name, safe='')}/versions/latest")
         return data.get("server") or data
 
@@ -80,6 +81,8 @@ REFERENCE = "io.github.modelcontextprotocol"       # the MCP project's own serve
 
 
 def rank(o: dict[str, Any], q: str) -> int:
+    """How well a registry server fits a search: the reference servers first, then name matches, then ones with their
+    code linked."""
     q = q.lower().strip()
     last = o["name"].rsplit("/", 1)[-1].lower()
     score = 100 if o["publisher"] == REFERENCE else 0
@@ -100,6 +103,8 @@ def suggested_app(name: str) -> str:
 
 
 def options(server: dict[str, Any]) -> list[dict[str, Any]]:
+    """The ways a registry server can be used here: each remote address and each package, with what's still needed and
+    why one can't be used."""
     out = []
     for i, r in enumerate(server.get("remotes") or []):
         o: dict[str, Any] = {"id": f"remote:{i}", "kind": "remote", "url": r.get("url"), "transport": r.get("type")}

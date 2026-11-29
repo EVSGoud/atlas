@@ -24,7 +24,8 @@ class Email:
 
 
 class Mailer(Protocol):
-    async def send(self, msg: Email) -> None: ...
+    async def send(self, msg: Email) -> None:
+        """Send an email."""
 
 
 class SmtpMailer:
@@ -50,6 +51,7 @@ class SmtpMailer:
             smtp.send_message(m)
 
     async def send(self, msg: Email) -> None:
+        """Send an email over SMTP (in a thread, so it doesn't block)."""
         await asyncio.to_thread(self._send, msg)
 
 
@@ -57,6 +59,7 @@ class LogMailer:
     """Local mode without SMTP: the link shows up in the server log."""
 
     async def send(self, msg: Email) -> None:
+        """Write the email to the log instead of sending it (local mode without SMTP)."""
         log.info("email to %s: %s\n%s", msg.to, msg.subject, msg.text)
 
 
@@ -67,8 +70,10 @@ class MemoryMailer:
         self.sent: list[Email] = []
 
     async def send(self, msg: Email) -> None:
+        """Keep the email in memory (tests read it from `sent`)."""
         self.sent.append(msg)
 
 
 def make_mailer(settings: Settings) -> Mailer:
+    """An SMTP mailer when an SMTP host is set, otherwise one that writes emails to the log."""
     return SmtpMailer(settings) if settings.smtp_host else LogMailer()

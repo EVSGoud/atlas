@@ -53,6 +53,7 @@ class ServerService:
         return out
 
     async def of(self, s: AsyncSession, user_id: str) -> list[dict[str, Any]]:
+        """This person's servers as the app shows them."""
         return [self.view(r) for r in await McpServerRepo(s, user_id).list()]
 
     def why_no_programs(self, p: Principal) -> str | None:
@@ -116,6 +117,7 @@ class ServerService:
 
     # ---------------------------------------------------------------- keeping up to date
     async def refresh(self, p: Principal, server_id: str, wait: bool = False) -> dict[str, str]:
+        """Read a server's tools again; a program on this computer is restarted first, so an update takes effect."""
         async with self.db.session() as s:
             await McpServerRepo(s, p.user_id).get(server_id)          # theirs, or NotFound
         if self.local is not None:
@@ -124,6 +126,7 @@ class ServerService:
         return {"id": server_id, "status": "indexing"}
 
     async def remove(self, s: AsyncSession, user_id: str, server_id: str) -> None:
+        """Remove a server: stop its program, end its sign-in at the service, forget its sign-in setup, and drop its tools."""
         await McpServerRepo(s, user_id).delete(server_id)
         if self.local is not None:
             await self.local.stop(server_id)

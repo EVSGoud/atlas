@@ -86,6 +86,7 @@ class Executor(Steps, Calls, Questions, Approvals, Checkpoints, Judgment, Finish
     # ================================================================ public API
     def start(self, principal: Principal, plan: Plan, session_id: str | None = None,
               memory: dict[str, Any] | None = None, run_id: str | None = None) -> Run:
+        """A new run for a plan, every step pending."""
         run = Run(principal=principal, plan=plan, session_id=session_id, memory=memory or {})
         if run_id:
             run.id = run_id

@@ -26,6 +26,7 @@ BLOCKED_DIRS = {"appdata", "node_modules", "$recycle.bin", "__pycache__", "venv"
 
 
 def kind_of(path: Path) -> str | None:
+    """Which kind of file this is (document, image, audio…), by its extension; None if the library doesn't read it."""
     ext = path.suffix.lower()
     return next((k for k, exts in KINDS.items() if ext in exts), None)
 
@@ -47,9 +48,11 @@ class Folder:
 
     @property
     def root(self) -> Path:
+        """The folder's path."""
         return Path(self.path)
 
     def eligible(self, path: Path, size: int, default_max_mb: int) -> bool:
+        """Whether a file in this folder should be indexed: its kind, its size, and the folder's exclusions."""
         kind = kind_of(path)
         if kind is None or kind not in self.kinds:
             return False
@@ -108,6 +111,7 @@ class FolderStore:
             self.save()
 
     def save(self) -> None:
+        """Write the folders and preferences to library.json (atomically)."""
         with self._lock:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_suffix(".tmp")
@@ -116,9 +120,11 @@ class FolderStore:
             os.replace(tmp, self.path)
 
     def get(self, folder_id: str) -> Folder | None:
+        """A folder by id, or None."""
         return next((f for f in self.folders if f.id == folder_id), None)
 
     def folder_of(self, path: Path) -> Folder | None:
+        """The folder a path is in, or None."""
         return next((f for f in self.folders if path.is_relative_to(f.root)), None)
 
 
@@ -186,4 +192,5 @@ _SECONDS = {"documents": (0.6, 0.15), "photos": (0.5, 0.0), "audio": (0.0, 2.0),
 
 
 def rough_seconds(by_kind: dict[str, dict[str, float]]) -> float:
+    """A rough guess at how long indexing takes, from how many files of each kind and how many megabytes."""
     return sum(v["files"] * _SECONDS[k][0] + v["mb"] * _SECONDS[k][1] for k, v in by_kind.items())

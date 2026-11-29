@@ -77,6 +77,8 @@ def _edges(plan: Plan) -> list[dict[str, str]]:
 
 
 async def flow(s: AsyncSession, user_id: str, run_id: str) -> dict[str, Any]:
+    """A run as a graph: its steps in the order they can run, what passed between them, and each step's arguments,
+    result and decisions."""
     from atlas.services.assistant import _loaded  # the run's stored results, by reference
 
     row = await RunRepo(s, user_id).get(run_id)              # only the owner's runs

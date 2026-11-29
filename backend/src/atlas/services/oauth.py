@@ -38,6 +38,7 @@ CLIENT_GONE = {"invalid_client", "unauthorized_client"}
 
 
 def union_scopes(have: str, more: str) -> str:
+    """Two space-separated scope lists merged, in order, without repeats."""
     return " ".join(dict.fromkeys(have.split() + more.split()))
 
 
@@ -60,6 +61,7 @@ class Provider:
 
     @property
     def ready(self) -> bool:
+        """Whether sign-in can start: the addresses and a client id are known."""
         return bool(self.authorize_url and self.token_url and self.client_id)
 
 
@@ -82,9 +84,11 @@ class OAuthService:
 
     @property
     def redirect_uri(self) -> str:
+        """Where sign-in services send the browser back to (/v1/oauth/callback on this server)."""
         return self.settings.public_base_url.rstrip("/") + "/v1/oauth/callback"
 
     async def provider(self, s: AsyncSession, auth_ref: str) -> Provider | None:
+        """How to sign in to an app: from the database, overridden by the server's settings. None if it isn't set up."""
         row = await OAuthProviderRepo(s).get(auth_ref)
         env = (self.settings.oauth_clients or {}).get(auth_ref, {})
         if row is None and not env.get("authorize_url"):
@@ -97,6 +101,7 @@ class OAuthService:
                         extra={**(row.extra if row else {}), **env.get("extra", {})})
 
     async def ready_providers(self, s: AsyncSession) -> set[str]:
+        """The apps sign-in is ready for."""
         refs = {r.auth_ref for r in await OAuthProviderRepo(s).list()} | set(self.settings.oauth_clients or {})
         out = set()
         for ref in refs:
@@ -219,6 +224,7 @@ class OAuthService:
         return row.user_id, row.auth_ref, tokens
 
     async def refresh(self, s: AsyncSession, auth_ref: str, refresh_token: str) -> Tokens:
+        """New tokens from a refresh token."""
         p = await self.provider(s, auth_ref)
         if p is None or not p.ready:
             raise OAuthError(f"sign-in for {auth_ref} isn't set up")

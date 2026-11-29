@@ -39,6 +39,7 @@ class ScanReport:
     seconds: float = 0.0
 
     def summary(self) -> str:
+        """The scan in one line: added, updated, renamed, removed, unchanged and failed, and how long it took."""
         return (f"{len(self.added)} added, {len(self.updated)} updated, {len(self.renamed)} renamed, "
                 f"{len(self.removed)} removed, {self.unchanged} unchanged, {len(self.failed)} failed "
                 f"in {self.seconds:.1f}s")
@@ -53,6 +54,7 @@ class Planned:
 
 
 def sha256(path: Path) -> str:
+    """A file's SHA-256, read in blocks."""
     h = hashlib.sha256()
     with path.open("rb") as f:
         for block in iter(lambda: f.read(1 << 20), b""):
@@ -68,12 +70,15 @@ class Indexer:
     # ------------------------------------------------------------------ discovery
     @property
     def folders(self) -> list[Folder]:
+        """The folders to index: the configured ones, or the roots with the default rules."""
         return self.cfg.folders or [Folder(path=str(r)) for r in self.cfg.roots]
 
     def folder_of(self, path: Path) -> Folder | None:
+        """The folder a path is in, or None."""
         return next((f for f in self.folders if path.is_relative_to(f.root)), None)
 
     def eligible(self, path: Path) -> bool:
+        """Whether a file should be indexed (in a folder, a regular file, and allowed by the folder's rules)."""
         folder = self.folder_of(path)
         try:
             return folder is not None and path.is_file() and folder.eligible(path, path.stat().st_size, self.cfg.max_file_mb)
@@ -81,10 +86,12 @@ class Indexer:
             return False
 
     def root_of(self, path: Path) -> Path | None:
+        """The folder root a path is in, or None."""
         folder = self.folder_of(path)
         return folder.root if folder else None
 
     def label(self, path: Path) -> str:
+        """A file's name as results show it: its path inside its folder."""
         root = self.root_of(path)
         return path.relative_to(root).as_posix() if root else path.name
 
@@ -101,6 +108,7 @@ class Indexer:
         return sorted(out, key=lambda f: (PRIORITY[f.kind], -f.mtime))
 
     def walk(self) -> Iterator[Path]:
+        """Every file the next scan would look at."""
         for f in self.plan():
             yield f.path
 
@@ -111,6 +119,7 @@ class Indexer:
 
     # ------------------------------------------------------------------ scan
     def scan(self, progress: Callable[[str], None] | None = None) -> ScanReport:
+        """Index every planned file that changed, then remove what's gone; the report."""
         t0, report = time.time(), ScanReport()
         planned = self.plan()
         for f in planned:
@@ -144,6 +153,7 @@ class Indexer:
         return report
 
     def index_file(self, p: Path, report: ScanReport, progress: Callable[[str], None] | None = None) -> None:
+        """Index one file: skipped if unchanged, a rename if its content is already known, otherwise extracted and stored."""
         st = p.stat()
         rec = self.store.file_by_path(str(p))
         if rec and rec.status == "ok" and rec.size == st.st_size and abs(rec.mtime - st.st_mtime) < 1e-6:

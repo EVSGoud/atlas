@@ -28,10 +28,12 @@ class Database:
 
     @property
     def is_postgres(self) -> bool:
+        """Whether this is Postgres (cloud) rather than SQLite (local)."""
         return self.url.startswith("postgresql")
 
     @asynccontextmanager
     async def session(self) -> AsyncIterator[AsyncSession]:
+        """A database session: committed when the block ends, rolled back if it raises."""
         async with self.sessionmaker() as s:
             try:
                 yield s
@@ -41,6 +43,7 @@ class Database:
                 raise
 
     async def ping(self) -> None:
+        """Check the database answers (for /readyz)."""
         from sqlalchemy import text
         async with self.engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
@@ -54,4 +57,5 @@ class Database:
             await conn.run_sync(Base.metadata.create_all)
 
     async def dispose(self) -> None:
+        """Close every database connection."""
         await self.engine.dispose()

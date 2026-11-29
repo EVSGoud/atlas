@@ -45,6 +45,7 @@ class ModelService:
     async def create_profile(self, s: AsyncSession, user_id: str, *, name: str, provider: str, role: str,
                              model: str, api_key: str = "", base_url: str = "", structured_mode: str = "tools",
                              extra_headers: dict[str, str] | None = None, is_default: bool = True) -> dict[str, Any]:
+        """Add a model profile (main, small or embedding), with its key encrypted. Checks the provider and address first."""
         if role not in ("main", "small", "embedding"):
             raise BadRequest("role must be main, small or embedding")
         allowed = EMBED_PROVIDERS if role == "embedding" else CHAT_PROVIDERS
@@ -68,6 +69,7 @@ class ModelService:
         return self.public(row)
 
     async def profiles(self, s: AsyncSession, user_id: str) -> list[dict[str, Any]]:
+        """This person's model profiles, keys masked."""
         return [self.public(r) for r in await LlmProfileRepo(s, user_id).list()]
 
     async def has_own(self, s: AsyncSession, user_id: str) -> bool:
@@ -76,6 +78,7 @@ class ModelService:
 
     @property
     def has_default(self) -> bool:
+        """Whether the server has a default model for people who haven't set up their own."""
         return bool(self.settings.default_llm_provider and self.settings.default_llm_model)
 
     def public(self, row: LlmProfile) -> dict[str, Any]:
@@ -119,6 +122,8 @@ class ModelService:
         return HashingEmbedder()
 
     async def for_user(self, s: AsyncSession, user_id: str) -> UserModels:
+        """The models one person's runs use: their own profiles where set, the server's defaults otherwise, with
+        fallbacks in order."""
         repo = LlmProfileRepo(s, user_id)
         main_row, small_row, emb_row = (await repo.default_for("main"), await repo.default_for("small"),
                                         await repo.default_for("embedding"))
@@ -140,6 +145,8 @@ class ModelService:
         return UserModels(llm=llm, embedder=embedder)
 
     async def test_profile(self, s: AsyncSession, user_id: str, profile_id: str) -> dict[str, Any]:
+        """Call a profile's model once: does it answer, and can it give structured output? JSON mode is saved if it
+        can't use tools."""
         row = await LlmProfileRepo(s, user_id).get(profile_id)
         try:
             if row.role == "embedding":
@@ -165,6 +172,7 @@ class ModelService:
             return {"ok": False, "error": str(e)[:300]}
 
     async def delete_profile(self, s: AsyncSession, user_id: str, profile_id: str) -> None:
+        """Remove one of this person's model profiles."""
         try:
             await LlmProfileRepo(s, user_id).delete(profile_id)
         except NotFound:

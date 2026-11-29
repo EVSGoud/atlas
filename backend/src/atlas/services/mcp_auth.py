@@ -26,6 +26,7 @@ GRANTS = ["authorization_code", "refresh_token"]
 
 
 def provider_ref(server_id: str) -> str:
+    """The name an MCP server's sign-in is stored under (mcp-<server id>)."""
     return f"mcp-{server_id}"
 
 
@@ -42,6 +43,7 @@ class SignInSetup:
 
 
 def host_of(url: str) -> str:
+    """The host name in a URL, lower-cased."""
     return (urlparse(url).hostname or "").lower()
 
 

@@ -43,23 +43,28 @@ class ConnectionService:
     # ================================================================ storing
     async def save(self, s: AsyncSession, user_id: str, auth_ref: str, *, kind: str, secret: str, label: str = "",
                    expires_at: float | None = None, refresh_token: str = "", scopes: str = "") -> None:
+        """Store a credential for an app, encrypted, and mark it active."""
         await ConnectionRepo(s, user_id).upsert(
             auth_ref, kind=kind, secret_enc=self.cipher.encrypt(secret), label=label[:100], expires_at=expires_at,
             refresh_enc=self.cipher.encrypt(refresh_token) if refresh_token else "", scopes=scopes,
             status="active", last_error="", external_id="", updated_at=time.time())
 
     async def save_oauth(self, s: AsyncSession, user_id: str, auth_ref: str, tokens: Tokens) -> None:
+        """Store the tokens a sign-in returned (access, refresh, expiry, scopes)."""
         await self.save(s, user_id, auth_ref, kind="oauth2", secret=tokens.access_token, expires_at=tokens.expires_at,
                         refresh_token=tokens.refresh_token, scopes=tokens.scopes)
 
     async def add_token(self, s: AsyncSession, user_id: str, auth_ref: str, token: str) -> None:
+        """Store a token the person pasted."""
         await self.save(s, user_id, auth_ref, kind="token", secret=token)
 
     async def add_nango(self, s: AsyncSession, user_id: str, auth_ref: str, connection_id: str) -> None:
+        """Record an app connected through Nango (Nango holds the credential)."""
         await ConnectionRepo(s, user_id).upsert(auth_ref, kind="nango", external_id=connection_id, secret_enc="",
                                                 status="active", updated_at=time.time())
 
     async def remove(self, s: AsyncSession, user_id: str, auth_ref: str) -> None:
+        """Delete an app's credential."""
         await ConnectionRepo(s, user_id).delete(auth_ref)
 
     async def forget(self, s: AsyncSession, user_id: str, auth_ref: str) -> bool:
@@ -77,6 +82,7 @@ class ConnectionService:
         return told
 
     async def mark(self, s: AsyncSession, user_id: str, auth_ref: str, status: str, error: str = "") -> None:
+        """Record a credential's status (expired, invalid…) and the error that showed it."""
         row = await ConnectionRepo(s, user_id).get(auth_ref)
         if row is not None:
             row.status, row.last_error, row.updated_at = status, error[:500], time.time()
@@ -93,6 +99,7 @@ class ConnectionService:
         return "active"
 
     async def list(self, s: AsyncSession, user_id: str) -> list[dict[str, Any]]:
+        """This person's credentials as the app shows them: kind, status, expiry and a masked hint, never the secret."""
         now = time.time()
         out = []
         for c in await ConnectionRepo(s, user_id).list():
@@ -123,6 +130,7 @@ class ConnectionService:
         return f"{st.public_base_url.rstrip('/')}/v1/connect/{auth_ref}?t={token}"
 
     def verify_link(self, token: str, auth_ref: str) -> str:
+        """Check a connect link's signed token; the person it's for. Raises PermissionError for an expired or forged link."""
         st = self._settings()
         try:
             claims = jwt.decode(token, st.secret_key, algorithms=["HS256"], audience="atlas-connect")
@@ -139,6 +147,7 @@ class ConnectionService:
 
     # ================================================================ per-run vault
     async def vault(self, s: AsyncSession, user_id: str) -> UserVault:
+        """This person's credentials, decrypted, for one run (expired ones left out, Nango ones fetched)."""
         now = time.time()
         secrets: dict[str, str] = {}
         for c in await ConnectionRepo(s, user_id).list():

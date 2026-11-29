@@ -74,6 +74,7 @@ class Extractor:
         self._tags: np.ndarray | None = None
 
     def extract(self, path: Path, label: str) -> Extracted:
+        """Turn one file into atoms, by its kind: PDF, image, text, Word, PowerPoint, Excel, audio or video."""
         ext = path.suffix.lower()
         if ext in PDF_EXT:
             return self.pdf(path, label)
@@ -117,12 +118,15 @@ class Extractor:
 
     # ================================================================ text
     def text(self, path: Path, label: str) -> Extracted:
+        """A plain text file, in chunks."""
         body = path.read_text(encoding="utf-8", errors="replace")
         drafts = [Draft("chunk", f"{label} › {c}") for c in chunk(body, self.cfg.chunk_chars)]
         return Extracted("text", {"class": "text"}, [f"{len(drafts)} chunks, read directly"], drafts)
 
     # ================================================================ images
     def image(self, path: Path, label: str) -> Extracted:
+        """An image: sorted into photo, document, screenshot or chart, then captioned or read by OCR, with tags and
+        camera details."""
         from PIL import Image, ImageOps
         with Image.open(path) as raw:
             img = ImageOps.exif_transpose(raw).convert("RGB")
@@ -152,6 +156,8 @@ class Extractor:
         return Extracted("image", route, notes, drafts)
 
     def route(self, path: Path, img: Any, vec: np.ndarray, exif: dict[str, str]) -> dict[str, Any]:
+        """Decide what kind of image this is from its metadata, its file name, zero-shot labels and how much text it
+        has: the kind, and the signals behind it."""
         signals = []                                                            # ① metadata
         if exif.get("make"):
             signals.append(f"camera metadata: {exif['make']} {exif.get('model', '')}".strip())
@@ -180,12 +186,14 @@ class Extractor:
                 "signals": signals, "exif": exif}
 
     def router_prompts(self) -> tuple[np.ndarray, list[str]]:
+        """The image-text vectors for the kinds of image, made once."""
         if self._router is None:
             prompts = [p for ps in ROUTER_PROMPTS.values() for p in ps]
             self._router = (self.hub.embed_image_queries(prompts), [c for c, ps in ROUTER_PROMPTS.items() for _ in ps])
         return self._router
 
     def tags(self, vec: np.ndarray, k: int = 6) -> list[str]:
+        """The labels that best describe an image, from its vector."""
         if self._tags is None:
             self._tags = self.hub.embed_image_queries([f"a photo of {t.replace('-', ' ')}" for t in TAGS])
         return [TAGS[i].replace("-", " ") for i in np.argsort(-(self._tags @ vec))[:k]]
@@ -235,6 +243,7 @@ class Extractor:
 
     # ================================================================ Office
     def docx(self, path: Path, label: str) -> Extracted:
+        """A Word document: sections under their heading path, tables, and pictures."""
         d = office.docx(path)
         drafts: list[Draft] = []
         meta = " · ".join(f"{k}: {v}" for k, v in d["meta"].items())
@@ -252,6 +261,7 @@ class Extractor:
         return Extracted("docx", {"class": "word document"}, notes, drafts)
 
     def pptx(self, path: Path, label: str) -> Extracted:
+        """A PowerPoint deck: each slide with its speaker notes, and pictures."""
         d = office.pptx(path)
         drafts: list[Draft] = []
         pictures = 0
@@ -272,6 +282,7 @@ class Extractor:
         return Extracted("pptx", {"class": "presentation", "pages": len(d["slides"])}, notes, drafts)
 
     def xlsx(self, path: Path, label: str) -> Extracted:
+        """An Excel workbook: each sheet as markdown tables, the header row repeated in every block."""
         d = office.xlsx(path, self.cfg.max_sheet_rows, self.cfg.sheet_rows_per_atom)
         drafts: list[Draft] = []
         for sh in d["sheets"]:
@@ -297,6 +308,7 @@ class Extractor:
         return Draft("tags", f"{label} › {', '.join(bits)}")
 
     def audio(self, path: Path, label: str) -> Extracted:
+        """An audio file: a time-stamped transcript (Whisper), in windows."""
         info = media.probe(path)
         drafts, segs = self._transcript(path, label)
         drafts.insert(0, self._meta(label, info, "audio"))
@@ -305,6 +317,7 @@ class Extractor:
         return Extracted("audio", {"class": "audio", "duration": info["duration"], "speech": bool(segs)}, notes, drafts)
 
     def video(self, path: Path, label: str) -> Extracted:
+        """A video: a keyframe per shot (captioned and OCR'd) and a time-stamped transcript, so results jump to the moment."""
         info = media.probe(path)
         frames = media.keyframes(path, threshold=self.cfg.video_scene_threshold, max_gap_s=self.cfg.video_max_gap_s,
                                  max_frames=self.cfg.video_max_frames)
@@ -348,6 +361,7 @@ def _pdf_images(page: Any) -> Iterator[Any]:
 
 
 def exif_info(img: Any) -> dict[str, str]:
+    """An image's camera make, model and date taken, from its EXIF data."""
     ex = img.getexif()
     return {k: str(ex.get(t)).strip("\x00 ") for k, t in (("make", 0x010F), ("model", 0x0110), ("taken", 0x0132))
             if ex.get(t)}

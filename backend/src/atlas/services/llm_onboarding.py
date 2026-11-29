@@ -81,6 +81,7 @@ OPENROUTER_KEYS = "https://openrouter.ai/api/v1/auth/keys"
 
 
 def preset(preset_id: str) -> dict[str, Any]:
+    """One way to bring a model, by id. BadRequest for an unknown one."""
     if preset_id not in BY_ID:
         raise BadRequest(f"unknown preset {preset_id!r}; see GET /v1/models/presets")
     return BY_ID[preset_id]
@@ -113,6 +114,7 @@ def _auth(provider: str, api_key: str, extra_headers: dict[str, str]) -> dict[st
 
 async def available_models(http: httpx.AsyncClient, preset_id: str, api_key: str = "",
                            params: dict[str, str] | None = None) -> list[str]:
+    """The models a provider offers for this key, from its model list."""
     r = resolve(preset_id, params)
     if r["provider"] == "vertex":
         return []                                    # no model list on Vertex's OpenAI endpoint; see the notes
@@ -160,6 +162,7 @@ def _challenge(verifier: str) -> str:
 
 
 async def openrouter_begin(s: AsyncSession, user_id: str, callback_base: str) -> str:
+    """Start "sign in with OpenRouter" (PKCE): the address to send the person to."""
     state, verifier = secrets.token_urlsafe(24), secrets.token_urlsafe(48)
     await OAuthStateRepo(s, user_id).create(state, "llm:openrouter", verifier, "")
     callback = f"{callback_base.rstrip('/')}/v1/models/openrouter/callback?state={state}"
@@ -212,6 +215,7 @@ async def ollama_pull(http: httpx.AsyncClient, model: str, base: str = "http://l
 
 
 async def ollama_delete(http: httpx.AsyncClient, model: str, base: str = "http://localhost:11434") -> None:
+    """Remove a model from Ollama."""
     r = await http.request("DELETE", f"{base}/api/delete", json={"model": model}, timeout=60)
     if r.status_code >= 400:
         raise BadRequest(f"Ollama couldn't delete {model}: {r.text[:200]}")

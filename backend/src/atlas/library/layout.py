@@ -34,6 +34,7 @@ def respace(text: str, min_run: int = 12) -> str:
 
 
 def markdown_table(rows: list[list[str]]) -> str:
+    """Rows as a markdown table, the first row as the header, short rows padded."""
     width = max(len(r) for r in rows)
     rows = [[(c or "").replace("|", "/").replace("\n", " ").strip() for c in r] + [""] * (width - len(r)) for r in rows]
     head, *body = rows

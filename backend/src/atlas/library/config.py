@@ -50,6 +50,7 @@ class LibraryConfig:
 
     @property
     def model_ids(self) -> dict[str, str]:
+        """The model behind each job (text, image, caption, rerank, speech), as recorded in the database."""
         return {"text": self.text_model, "image": self.image_model,
                 "caption": self.caption_model if self.captions else "", "rerank": self.rerank_model,
                 "asr": self.asr_model}

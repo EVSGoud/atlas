@@ -48,6 +48,7 @@ class DesktopService:
         return self._token
 
     def launch_url(self) -> str:
+        """The address that opens the desktop app, with its one-time launch token."""
         return f"{self.url}#launch={self._token}"
 
     def _launch_ok(self, token: str) -> bool:
@@ -55,6 +56,7 @@ class DesktopService:
 
     # ------------------------------------------------------------ the owner
     async def owner(self, s: AsyncSession) -> m.User:
+        """The computer's owner account, created on first start."""
         meta, users = MetaRepo(s), UserRepo(s)
         if (owner_id := await meta.get("owner_user_id")) and (user := await users.by_id(owner_id)):
             return user
@@ -69,11 +71,13 @@ class DesktopService:
         return user
 
     async def status(self, s: AsyncSession) -> dict[str, Any]:
+        """Whether the app lock is on, and after how long idle it locks."""
         return {"single_user": True, "app_lock": _locked(await self.owner(s)),
                 "lock_idle_minutes": self.settings.app_lock_idle_s // 60}
 
     async def open(self, s: AsyncSession, *, launch_token: str = "", passphrase: str = "", client: str,
                    ip: str = "", user_agent: str = "") -> dict[str, Any]:
+        """Open the app: with the launch token, or the passphrase when the app lock is on. A new session for the owner."""
         owner = await self.owner(s)
         if _locked(owner):
             if not passphrase:
@@ -122,6 +126,7 @@ def _write_private(path: Path, data: dict[str, Any]) -> None:
 
 
 def read_launch_file(data_dir: Path) -> dict[str, Any]:
+    """The running app's address and launch token, from the data folder (`atlas open` uses it)."""
     try:
         return json.loads((data_dir / "launch.json").read_text(encoding="utf-8"))  # type: ignore[no-any-return]
     except (OSError, ValueError) as e:

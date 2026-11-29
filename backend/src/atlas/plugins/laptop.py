@@ -168,6 +168,8 @@ class Sandbox:
         return f". On this computer {first.capitalize()} is at {real}" if real and not (self.root / first).exists() else ""
 
     def path(self, raw: str, *, must_exist: bool = True) -> Path:
+        """A path the laptop tools may use: inside the root folder, never Atlas's data folder, hidden folders or
+        AppData. ToolError otherwise."""
         p = Path(os.path.expandvars(raw.strip())).expanduser()
         p = (p if p.is_absolute() else self.root / p).resolve()
         if p.is_relative_to(self.data_dir):
@@ -181,6 +183,7 @@ class Sandbox:
         return p
 
     def movable(self, raw: str) -> Path:
+        """A path that may be moved or deleted: allowed, and not the root folder itself."""
         p = self.path(raw)
         if p == self.root:
             raise ToolError("cannot move or delete the root folder", 403)
@@ -188,6 +191,7 @@ class Sandbox:
 
     @staticmethod
     def blocked(name: str) -> bool:
+        """Whether a folder name is off limits (hidden, or a system folder like AppData)."""
         return name.startswith(".") or name.lower() in BLOCKED_DIRS
 
 
@@ -219,6 +223,7 @@ def _entry(p: Path) -> dict[str, Any]:
 
 
 def register(container) -> Sandbox:  # type: ignore[no-untyped-def]
+    """The plugin's entry point: the laptop tools, in local mode only, kept inside the root folder."""
     st = container.settings
     if st.mode != "local":
         raise RuntimeError("atlas.plugins.laptop controls the machine Atlas runs on; it only loads in local mode")
@@ -228,6 +233,7 @@ def register(container) -> Sandbox:  # type: ignore[no-untyped-def]
 
 
 def register_tools(reg: NativeRegistry, box: Sandbox) -> None:
+    """Register the laptop tools: files and folders, apps, the clipboard and system status."""
     app = "laptop"
     # described by name, never by its full path: that path holds the person's user name, and goes to the model
     root = "your home folder" if box.root == Path.home().resolve() else f"the folder named {box.root.name}"

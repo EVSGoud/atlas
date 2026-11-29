@@ -24,6 +24,7 @@ ALLOWED_ACTIONS = ["retry_with_args", "pick", "swap_tool", "edit_plan", "replan"
 
 
 def classify(status: int | None, ok: bool) -> str:
+    """What a failed call's status means for what to do next: transient (retry), bad arguments, sign-in, forbidden, not found…"""
     if ok:
         return "ok"
     if status in TRANSIENT:
@@ -88,6 +89,7 @@ def _nullable(schema: Any) -> Any:
 
 
 def check_expected(data: Any, expected: dict[str, Any] | None) -> str | None:
+    """Whether a result has the shape the tool declared; what's wrong with it, or None."""
     if not expected:
         return None
     if expected.get("type") == "object":

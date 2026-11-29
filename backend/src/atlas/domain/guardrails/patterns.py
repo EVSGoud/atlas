@@ -24,7 +24,9 @@ INVISIBLE_CHARS = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff\U00
 # model, but not treated as an attack: plenty of honest tool output has colour codes in it. Tab and newlines stay.
 CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 
+
 def find_injections(text: str) -> list[str]:
+    """Which injection patterns the text matches (instruction overrides, fake roles, exfiltration, hidden characters…)."""
     hits = [label for rx, label in INJECTION_PATTERNS if rx.search(text)]
     if INVISIBLE_CHARS.search(text):
         hits.append("invisible-characters")

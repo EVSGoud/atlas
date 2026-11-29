@@ -14,10 +14,12 @@ class MetaRepo:
         self.s = s
 
     async def get(self, key: str) -> str | None:
+        """An app-wide value by key, or None."""
         row = await self.s.get(m.AppMeta, key)
         return row.value if row else None
 
     async def put(self, key: str, value: str) -> None:
+        """Set an app-wide value."""
         row = await self.s.get(m.AppMeta, key)
         if row is None:
             self.s.add(m.AppMeta(key=key, value=value))
@@ -25,10 +27,12 @@ class MetaRepo:
             row.value = value
 
     async def catalog_version(self) -> int:
+        """The tool catalog's version number."""
         row = await self.s.get(m.AppMeta, "catalog_version")
         return int(row.value) if row else 0
 
     async def bump_catalog(self) -> int:
+        """Increase the tool catalog's version number; the new number."""
         row = await self.s.get(m.AppMeta, "catalog_version")
         if row is None:
             row = m.AppMeta(key="catalog_version", value="0")

@@ -44,6 +44,8 @@ def _walk(obj: Any, path: str, full: str) -> Any:
 
 
 def resolve(value: Any, scope: dict[str, Any]) -> Any:
+    """Fill in ${step.field} references from earlier results. A value that is a whole reference keeps its type; one
+    inside text is written in. RefError if one can't be found."""
     if isinstance(value, str):
         whole = REF.fullmatch(value)
         if whole:  # keep native type for whole-string references

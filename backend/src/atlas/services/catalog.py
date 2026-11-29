@@ -20,6 +20,7 @@ _SKIP_IN_DB = {"id", "owner", "version", "enabled", "server_id", "source"}
 
 
 def card_payload(card: ToolCard) -> dict[str, Any]:
+    """A tool card as stored in the database (without the fields the row itself holds)."""
     return card.model_dump(mode="json", exclude=_SKIP_IN_DB)
 
 
@@ -34,9 +35,11 @@ class CatalogService:
         self._cache: dict[str, tuple[int, ToolSet]] = {}
 
     async def version(self, s: AsyncSession) -> int:
+        """The catalog's version: it goes up whenever any tool changes, so cached tool sets know they're stale."""
         return await MetaRepo(s).catalog_version()
 
     async def toolset(self, s: AsyncSession, user_id: str) -> ToolSet:
+        """Every tool this person can see (built-in, shared and their own), cached until the catalog changes."""
         version = await self.version(s)
         hit = self._cache.get(user_id)
         if hit and hit[0] == version:
@@ -48,6 +51,8 @@ class CatalogService:
 
     async def upsert(self, s: AsyncSession, card: ToolCard, *, owner_id: str | None, embedder: Embedder,
                      server_id: str | None = None) -> tuple[str, bool]:
+        """Store a tool card, and index it for search if it changed. A change in what the tool does drops the grants
+        given for the old one."""
         repo = ToolRepo(s)
         payload = card_payload(card)
         before = await repo.find(owner_id, card.name)
@@ -61,6 +66,7 @@ class CatalogService:
         return row.id, changed
 
     async def sync_natives(self, s: AsyncSession, registry: NativeRegistry, embedder: Embedder) -> int:
+        """Store the built-in tools from the native registry (at startup)."""
         changed = 0
         for card in registry.cards.values():
             _, did = await self.upsert(s, card, owner_id=None, embedder=embedder)
@@ -81,11 +87,13 @@ class CatalogService:
         return changed
 
     async def bump(self, s: AsyncSession) -> None:
+        """Mark the catalog as changed: cached tool sets and search indexes are rebuilt."""
         await MetaRepo(s).bump_catalog()
         self._cache.clear()
         self.index.invalidate()
 
     async def set_enabled(self, s: AsyncSession, user_id: str, tool_id: str, enabled: bool) -> None:
+        """Turn a tool on or off for one person."""
         await ToolRepo(s).set_user_enabled(user_id, tool_id, enabled)
         await self.bump(s)
 

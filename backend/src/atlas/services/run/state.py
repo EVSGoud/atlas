@@ -148,21 +148,25 @@ class Run:
     waiting_s: float = field(default=0.0, repr=False, compare=False)   # time spent waiting on the person, this process
 
     def event(self, name: str, **data: Any) -> None:
+        """Record something that happened: in the run's trace (with the time since it started) and in its audit trail."""
         self.trace.append({"t": round(time.time() - self.started, 3), "event": name, **data})
         self.audit.append({"event": name, **data})
 
     def drain_audit(self) -> list[dict[str, Any]]:
+        """The audit entries recorded since the last save, handed over to be stored."""
         out, self.audit = self.audit, []
         return out
 
     @property
     def c(self) -> RunContext:
+        """The run's context. Raises if it isn't attached (a run restored but not resumed)."""
         if self.ctx is None:
             raise RuntimeError("run has no context attached")
         return self.ctx
 
     # ---- persistence: runs are stored as JSON snapshots and resumed in any process ----
     def snapshot(self) -> dict[str, Any]:
+        """The run as saved: everything needed to carry on in any process."""
         return {
             "principal": self.principal.model_dump(), "plan": self.plan.model_dump(mode="json"),
             "session_id": self.session_id, "id": self.id, "status": self.status, "state": self.state,
@@ -185,6 +189,7 @@ class Run:
 
     @classmethod
     def restore(cls, d: dict[str, Any]) -> Run:
+        """A run from its saved snapshot."""
         run = cls(principal=Principal(**d["principal"]), plan=Plan.model_validate(d["plan"]),
                   session_id=d["session_id"], id=d["id"])
         run.status, run.state, run.outputs, run.partial = d["status"], d["state"], d["outputs"], d["partial"]

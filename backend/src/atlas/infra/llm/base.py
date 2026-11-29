@@ -15,7 +15,8 @@ class LLM(Protocol):
     calls: int
 
     async def json(self, *, purpose: str, system: str, user: str, schema: dict[str, Any],
-                   small: bool = False) -> dict[str, Any]: ...
+                   small: bool = False) -> dict[str, Any]:
+        """Ask the model, and get an answer as JSON in the given schema. `small` asks the small model, when there is one."""
 
 
 def check_required(obj: Any, schema: dict[str, Any]) -> None:
@@ -60,6 +61,7 @@ class ScriptedLLM:
 
     async def json(self, *, purpose: str, system: str, user: str, schema: dict[str, Any],
                    small: bool = False) -> dict[str, Any]:
+        """The scripted answer for this purpose (in order, if there are several), checked against the schema."""
         self.calls += 1
         key = purpose if purpose in self.script else purpose.split(":")[0]
         if key not in self.script:
@@ -77,4 +79,5 @@ class ScriptedLLM:
 
 
 def dumps(obj: Any) -> str:
+    """JSON for a prompt: indented, anything unusual written as text."""
     return json.dumps(obj, indent=1, default=str)

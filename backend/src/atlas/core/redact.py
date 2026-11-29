@@ -14,6 +14,7 @@ SECRET_PATTERNS = [
 
 
 def redact(text: str) -> str:
+    """The text with secrets replaced by placeholders: API keys, tokens, JWTs and card-like numbers."""
     for rx, repl in SECRET_PATTERNS:
         text = rx.sub(repl, text)
     return text

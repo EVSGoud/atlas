@@ -24,6 +24,7 @@ def _tool(name: str) -> str:
 
 
 def probe(path: Path) -> dict[str, Any]:
+    """An audio or video file's length, tags, and whether it has sound and pictures (ffprobe)."""
     out = subprocess.run([_tool("ffprobe"), "-v", "error", "-print_format", "json", "-show_format", "-show_streams",  # noqa: S603
                           str(path)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
     if out.returncode != 0:
@@ -68,6 +69,7 @@ def keyframes(path: Path, *, threshold: float, max_gap_s: float, max_frames: int
 
 
 def clock(seconds: float) -> str:
+    """Seconds as a clock time: m:ss, or h:mm:ss."""
     s = int(seconds)
     return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
 

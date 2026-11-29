@@ -14,9 +14,11 @@ from atlas.infra.db.repositories._base import _Owned
 
 class ConnectionRepo(_Owned):
     async def list(self) -> list[m.Connection]:
+        """This person's app connections."""
         return list((await self.s.execute(select(m.Connection).where(m.Connection.user_id == self.user_id))).scalars())
 
     async def upsert(self, auth_ref: str, **fields: Any) -> m.Connection:
+        """Add or update this person's connection to an app."""
         q = select(m.Connection).where(m.Connection.user_id == self.user_id, m.Connection.auth_ref == auth_ref)
         row = (await self.s.execute(q)).scalar_one_or_none()
         if row is None:
@@ -29,16 +31,19 @@ class ConnectionRepo(_Owned):
         return row
 
     async def delete(self, auth_ref: str) -> None:
+        """Delete this person's connection to an app."""
         await self.s.execute(delete(m.Connection).where(m.Connection.user_id == self.user_id,
                                                         m.Connection.auth_ref == auth_ref))
 
     async def get(self, auth_ref: str) -> m.Connection | None:
+        """This person's connection to an app, or None."""
         q = select(m.Connection).where(m.Connection.user_id == self.user_id, m.Connection.auth_ref == auth_ref)
         return (await self.s.execute(q)).scalar_one_or_none()
 
 
 class OAuthStateRepo(_Owned):
     async def create(self, state: str, auth_ref: str, verifier: str, scopes: str) -> None:
+        """Record a sign-in that's starting (its state, PKCE verifier and scopes), to check when the browser comes back."""
         self.s.add(m.OAuthState(state=state, user_id=self.user_id, auth_ref=auth_ref, verifier=verifier, scopes=scopes))
         await self.s.flush()
 
@@ -63,12 +68,15 @@ class OAuthProviderRepo:
         self.s = s
 
     async def get(self, auth_ref: str) -> m.OAuthProvider | None:
+        """How to sign in to an app (its addresses and client), or None."""
         return await self.s.get(m.OAuthProvider, auth_ref)
 
     async def list(self) -> list[m.OAuthProvider]:
+        """Every app sign-in is set up for."""
         return list((await self.s.execute(select(m.OAuthProvider).order_by(m.OAuthProvider.auth_ref))).scalars())
 
     async def upsert(self, auth_ref: str, **fields: Any) -> m.OAuthProvider:
+        """Add or update how to sign in to an app."""
         row = await self.s.get(m.OAuthProvider, auth_ref)
         if row is None:
             row = m.OAuthProvider(auth_ref=auth_ref, **{"authorize_url": "", "token_url": "", **fields})

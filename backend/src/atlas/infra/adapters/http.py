@@ -72,6 +72,9 @@ class HttpAdapter:
         self.allow_private = allow_private
 
     async def call(self, card: ToolCard, args: dict[str, Any], ctx: CallContext) -> ToolResult:
+        """Call a REST endpoint as the tool's binding describes it: each argument in its place (path, query, header,
+        body), the person's credential, the address checked at every request and redirect, and the answer capped in
+        size."""
         b = card.binding
         if not b.endpoint:
             return ToolResult(ok=False, error="binding has no endpoint", status=500)

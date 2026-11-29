@@ -53,6 +53,7 @@ class OutOfScope(Exception):
         self.gaps, self.reason, self.discovery, self.never = gaps, reason, discovery or {}, never
 
     def reply(self) -> str:
+        """What the person is told: what couldn't be done, why, and the closest thing that could."""
         if self.never:                 # not a missing tool: nothing should do this
             return f"I can't do this: {self.reason.rstrip('.')}."
         lines = [f"I can't do this yet: {self.reason}." if self.reason else "I can't do all of this yet."]
@@ -111,6 +112,7 @@ class Planner:
         return await ctx.router.search(request, k=self.menu_size)
 
     def capabilities(self, cards: list[ToolCard]) -> list[str]:
+        """The capability names the planner may ask for, from these tools."""
         menu: list[str] = []
         for c in cards:
             for cap in labels(c):
@@ -124,10 +126,12 @@ class Planner:
         return render(cards[: self.menu_size + EXPAND_MAX])
 
     async def capability_menu(self, ctx: RunContext, request: str, loaded: list[str] | None = None) -> list[str]:
+        """The capability names for a request's menu of tools."""
         return self.capabilities(await self.menu_cards(ctx, request, loaded))
 
     async def bind(self, ctx: RunContext, plan: Plan, boost_apps: set[str] | None = None,
                    within: set[str] | None = None) -> Plan:
+        """Turn each step's capability into a real tool, using the router (favouring apps the chat already uses)."""
         for n in plan.nodes:
             if n.type is NodeType.TOOL and not n.tool:
                 card = await ctx.router.resolve_capability(n.capability, n.intent, boost_apps, within)
@@ -233,6 +237,8 @@ class Planner:
 
     async def plan(self, ctx: RunContext, request: str, memory: dict[str, Any] | None = None,
                    loaded: list[str] | None = None, boost_apps: set[str] | None = None, history: str = "") -> Plan:
+        """Plan a request: the model writes it, Atlas binds and checks it, looks beyond the menu for what's missing, and
+        gives the model one chance to fix what doesn't fit. Raises OutOfScope or PlanningError."""
         cards = await self.menu_cards(ctx, request, loaded)
         discovery: dict[str, Any] = {}
         errors: list[str] = []

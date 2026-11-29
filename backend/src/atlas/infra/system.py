@@ -21,6 +21,7 @@ def battery() -> dict[str, Any] | None:
 
 
 def on_battery() -> bool:
+    """Whether this computer is running on battery (False when there's no battery, or it's unknown)."""
     b = battery()
     return bool(b and b["plugged_in"] is False)
 

@@ -13,7 +13,8 @@ Handler = Callable[[dict[str, Any]], Awaitable[None]]
 
 
 class JobQueue(Protocol):
-    async def enqueue(self, job: dict[str, Any], *, wait: bool = False) -> None: ...
+    async def enqueue(self, job: dict[str, Any], *, wait: bool = False) -> None:
+        """Run a job in the background; with `wait`, return once it's done."""
 
 
 class InProcessQueue:
@@ -31,6 +32,7 @@ class InProcessQueue:
                 log.exception("job %s failed", job.get("type"))
 
     async def enqueue(self, job: dict[str, Any], *, wait: bool = False) -> None:
+        """Run a job as a task in this process (or now, with `wait`). Jobs for the same run take turns."""
         if wait:
             await self._run(job)
             return
@@ -39,6 +41,7 @@ class InProcessQueue:
         task.add_done_callback(self._tasks.discard)
 
     async def drain(self) -> None:
+        """Wait for every job still running."""
         while self._tasks:
             await asyncio.gather(*list(self._tasks), return_exceptions=True)
 
@@ -51,6 +54,7 @@ class ArqQueue:
         self._pool: Any = None
 
     async def enqueue(self, job: dict[str, Any], *, wait: bool = False) -> None:
+        """Send a job to the workers through Redis."""
         from arq import create_pool
         from arq.connections import RedisSettings
         if self._pool is None:

@@ -12,8 +12,10 @@ class SetupService:
         return f"setup_done:{user_id}"
 
     async def is_done(self, s: AsyncSession, user_id: str) -> bool:
+        """Whether this person finished first-run setup."""
         return await MetaRepo(s).get(self._key(user_id)) is not None
 
     async def finish(self, s: AsyncSession, user_id: str) -> None:
+        """Mark first-run setup as finished for this person."""
         await MetaRepo(s).put(self._key(user_id), "1")
         await s.commit()

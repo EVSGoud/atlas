@@ -31,6 +31,7 @@ class Param:
 
 
 def arg(description: str, **kw: Any) -> Param:
+    """Describe a native tool's argument (its description, allowed values, default…) next to its type."""
     return Param(description, **kw)
 
 
@@ -53,6 +54,7 @@ def items(**fields: str) -> dict[str, Any]:
 
 
 def namespaced(app: str, tool: str) -> str:
+    """A tool's full name: app and tool, lower-cased and joined with "__" (gmail__send_email)."""
     def clean(s: str) -> str:
         return re.sub(r"[^a-z0-9_]", "_", s.lower()).strip("_")
     return f"{clean(app)}__{clean(tool)}"
@@ -81,6 +83,8 @@ class NativeRegistry:
         idempotent: bool = False, tags: list[str] | None = None, egress: bool = False, confirm: str = "",
         ranked: bool = False,
     ) -> Callable[[NativeFn], NativeFn]:
+        """Register a Python function as a tool: a decorator that records it and builds its card (risk, capabilities,
+        input schema from the signature, undo, checks)."""
         def deco(fn: NativeFn) -> NativeFn:
             full = namespaced(app, name)
             self.functions[full] = fn
@@ -164,6 +168,7 @@ class NativeAdapter:
         self.registry = registry
 
     async def call(self, card: ToolCard, args: dict[str, Any], ctx: CallContext) -> ToolResult:
+        """Call a native tool's Python function with the arguments, as the person in `ctx`."""
         fn = self.registry.functions.get(card.binding.function or card.name)
         if fn is None:
             return ToolResult(ok=False, error="native function not loaded", status=500)

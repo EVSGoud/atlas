@@ -8,6 +8,7 @@ _STOP = {"a", "an", "the", "to", "of", "for", "and", "or", "in", "on", "my", "me
 
 
 def tokenize(text: str) -> list[str]:
+    """The words of a text for search: lower-cased, common words dropped, plurals folded."""
     out = []
     for t in _TOKEN.findall(text.lower()):
         if t in _STOP:
