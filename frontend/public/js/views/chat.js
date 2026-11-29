@@ -183,7 +183,8 @@ function paintRun(card, run, trace) {
   const timing = timingLine(run.timings);
   card.innerHTML = `
     <div class="run-head"><b>${esc(run.goal || run.request || "")}</b>
-      <span class="pill ${STATUS[run.status] || "info"}">${esc(LABEL[run.status] || run.status.replaceAll("_", " "))}</span></div>
+      <span class="pill ${STATUS[run.status] || "info"}">${esc(run.status === "done" && (run.notes || []).some((n) => n.startsWith("Nothing found"))
+        ? "Done: nothing found" : LABEL[run.status] || run.status.replaceAll("_", " "))}</span></div>
     ${steps ? `<ul class="steps">${steps}</ul>` : ""}
     ${discovery}
     <div class="pending-slot"></div>

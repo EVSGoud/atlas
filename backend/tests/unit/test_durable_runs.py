@@ -325,13 +325,15 @@ async def test_a_run_where_nothing_could_be_done_is_not_called_done():
     assert "find" in answer and "skipped" in answer                 # it knew which steps didn't run
 
 
-async def test_a_find_that_worked_does_not_make_a_skipped_open_done():
-    """The find ran and found nothing; the open had nothing to open. Without a model answer it still says so."""
+async def test_a_find_that_found_nothing_is_an_answer_and_the_open_isnt_claimed():
+    """The find ran and found nothing; the open had nothing to open. That's the answer ("nothing found"), not a
+    failure, and the open is never reported as done. Without a model answer it still says so."""
     llm = ScriptedLLM({"repair": {"action": "skip_with_note", "reason": "no file called 109"}})
     ex = executor()
     run = await ex.advance(ex.start(ME, open_109()), context([FIND, OPEN], Fake({FIND.name: NOTHING}), llm))
     assert run.state == {"find": "done", "open": "skipped"}
-    assert run.status == "failed" and run.reply.startswith("Nothing was done.") and "Notes:" in run.reply
+    assert run.status == "done" and run.reply.startswith("I looked, and found nothing matching that.")
+    assert any(n.startswith("Nothing found") for n in run.notes) and not any(n.startswith("Not done") for n in run.notes)
 
 
 async def test_one_outcome_done_out_of_two_is_done_and_says_what_was_skipped():

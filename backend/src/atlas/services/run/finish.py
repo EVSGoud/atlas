@@ -72,6 +72,16 @@ class Finishing:
         digest = False
         if not answer and met:         # the model couldn't write it up: what came back is shown as it came
             answer, digest = self._digest(run), True
+        if not met and not run.declined and (empty := self._found_nothing(run)):
+            # it looked and there was nothing there: an answer, not a failure ("no page called that")
+            run.notes = [n for n in run.notes if not n.startswith("Not done")] + [
+                f"Nothing found: {_counted(run, empty)} came back empty, so there was nothing more to do"]
+            run.status = "done"
+            run.reply = self._summary(run, answer=answer or "I looked, and found nothing matching that.",
+                                      notes=not answer)
+            run.event("run_done", status="done", nothing_found=empty, tool_calls=run.tool_calls,
+                      llm_calls=run.llm_calls)
+            return run
         if not met and not run.declined:
             run.status = "failed"
             run.reply = self._summary(run, answer=answer or "Nothing was done.", notes=not answer)
@@ -82,6 +92,29 @@ class Finishing:
         run.event("run_done", status=run.status, tool_calls=run.tool_calls, llm_calls=run.llm_calls, missed=missed)
         return run
 
+
+    @staticmethod
+    def _found_nothing(run: Run) -> list[str]:
+        """The tools whose empty results are why nothing more was done ("search: no matches"), when that's the whole
+        story: no step failed, and every skipped step was waiting on one of those empty results. Anything else (an
+        error, a limit, a step turned down) is a real failure and gets [] here."""
+        nodes = {n.id: n for n in run.plan.nodes}
+        if any(state == "failed" for state in run.state.values()):
+            return []
+        empty = {i for i, n in nodes.items() if n.type is NodeType.TOOL and run.state.get(i) == "done"
+                 and _is_empty(run.outputs.get(i))}
+        skipped = [i for i in nodes if run.state.get(i) == "skipped"]
+        if not empty or not skipped:
+            return []
+
+        def waits_on_empty(node_id: str, seen: set[str]) -> bool:
+            for dep in nodes[node_id].deps:
+                if dep in empty or (dep not in seen and dep in nodes and waits_on_empty(dep, seen | {dep})):
+                    return True
+            return False
+        if not all(waits_on_empty(i, {i}) for i in skipped):
+            return []
+        return [nodes[i].tool or i for i in sorted(empty)]
 
     @staticmethod
     def _outcomes(run: Run) -> tuple[list[str] | None, list[str]]:
@@ -196,3 +229,25 @@ class Finishing:
         elif answer:                       # except what wasn't done: that's stated by code, whatever the answer says
             lines += [n.rstrip(".") + "." for n in run.notes if n.startswith("Not done")]
         return redact(" ".join(lines))
+
+
+RESULT_KEYS = {"results", "items", "data", "matches", "hits", "pages", "records", "entries", "files", "messages", "rows",
+               "documents", "objects", "values", "list", "found"}
+
+
+def _is_empty(value: Any) -> bool:
+    """A result with nothing in it: nothing at all, empty text or list, or a record whose results are empty
+    ({"results": [], "notices": ["No results matched."]}: a note about the search isn't a result). Text holding JSON is
+    read first, as tools often answer that way."""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return not value.strip()
+    if value is None or value == "" or value == [] or value == {}:
+        return True
+    if not isinstance(value, dict) or any(isinstance(v, dict) and v for v in value.values()):
+        return False
+    named = [v for k, v in value.items() if k.lower() in RESULT_KEYS and isinstance(v, list)]
+    lists = named or [v for v in value.values() if isinstance(v, list)]
+    return bool(lists) and all(not v for v in lists)
