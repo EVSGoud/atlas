@@ -45,6 +45,7 @@ class LibraryConfig:
     debounce_s: float = 2.0               # watcher: wait for a file to stop changing
 
     def __post_init__(self) -> None:
+        """Expand the paths, and take the roots from the folders when there are folders."""
         self.db_path = Path(self.db_path).expanduser()
         self.roots = [f.root for f in self.folders] if self.folders else [Path(r).expanduser().resolve() for r in self.roots]
 

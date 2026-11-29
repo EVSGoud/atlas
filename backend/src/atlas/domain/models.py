@@ -236,4 +236,5 @@ class ToolSet:
         return list(self._by_name.values())
 
     def __len__(self) -> int:
+        """How many tools are in the set."""
         return len(self._by_name)
