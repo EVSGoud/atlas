@@ -2,23 +2,11 @@
 from __future__ import annotations
 
 import math
-import re
 from collections import Counter
 
-_TOKEN = re.compile(r"[a-z0-9]+")
-_STOP = {"a", "an", "the", "to", "of", "for", "and", "or", "in", "on", "my", "me", "i",
-         "is", "it", "this", "that", "with", "by", "from", "at", "be", "as", "your", "you"}
+from atlas.domain.text import tokenize
 
-
-def tokenize(text: str) -> list[str]:
-    out = []
-    for t in _TOKEN.findall(text.lower()):
-        if t in _STOP:
-            continue
-        if len(t) > 4 and t.endswith("s"):   # crude plural folding: slots -> slot
-            t = t[:-1]
-        out.append(t)
-    return out
+__all__ = ["BM25Index", "tokenize"]
 
 
 class BM25Index:
@@ -29,6 +17,7 @@ class BM25Index:
         self.df: Counter = Counter()
 
     def upsert(self, doc_id: str, text: str) -> None:
+        """Index a document's words, replacing it if it was there."""
         if doc_id in self.docs:
             self.remove(doc_id)
         toks = tokenize(text)
@@ -39,6 +28,7 @@ class BM25Index:
             self.df[term] += 1
 
     def remove(self, doc_id: str) -> None:
+        """Take a document out of the index."""
         tf = self.docs.pop(doc_id, None)
         self.lengths.pop(doc_id, None)
         if tf:
@@ -48,6 +38,7 @@ class BM25Index:
                     del self.df[term]
 
     def search(self, query: str, allowed: set[str] | None = None, k: int = 30) -> list[tuple[str, float]]:
+        """The documents that best match a query by keywords, best first, optionally only among `allowed`."""
         q = tokenize(query)
         if not q or not self.docs:
             return []

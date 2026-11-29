@@ -25,7 +25,7 @@ from atlas.core.config import Settings
 from atlas.core.logging import get_logger
 from atlas.core.security import Cipher, mask
 from atlas.infra.adapters.base import UserVault
-from atlas.infra.db.repositories import ConnectionRepo
+from atlas.infra.db.repositories import ConnectionRepo, OAuthStateRepo
 from atlas.services.oauth import OAuthError, OAuthService, Tokens
 
 log = get_logger("atlas.connections")
@@ -43,26 +43,46 @@ class ConnectionService:
     # ================================================================ storing
     async def save(self, s: AsyncSession, user_id: str, auth_ref: str, *, kind: str, secret: str, label: str = "",
                    expires_at: float | None = None, refresh_token: str = "", scopes: str = "") -> None:
+        """Store a credential for an app, encrypted, and mark it active."""
         await ConnectionRepo(s, user_id).upsert(
             auth_ref, kind=kind, secret_enc=self.cipher.encrypt(secret), label=label[:100], expires_at=expires_at,
             refresh_enc=self.cipher.encrypt(refresh_token) if refresh_token else "", scopes=scopes,
             status="active", last_error="", external_id="", updated_at=time.time())
 
     async def save_oauth(self, s: AsyncSession, user_id: str, auth_ref: str, tokens: Tokens) -> None:
+        """Store the tokens a sign-in returned (access, refresh, expiry, scopes)."""
         await self.save(s, user_id, auth_ref, kind="oauth2", secret=tokens.access_token, expires_at=tokens.expires_at,
                         refresh_token=tokens.refresh_token, scopes=tokens.scopes)
 
     async def add_token(self, s: AsyncSession, user_id: str, auth_ref: str, token: str) -> None:
+        """Store a token the person pasted."""
         await self.save(s, user_id, auth_ref, kind="token", secret=token)
 
     async def add_nango(self, s: AsyncSession, user_id: str, auth_ref: str, connection_id: str) -> None:
+        """Record an app connected through Nango (Nango holds the credential)."""
         await ConnectionRepo(s, user_id).upsert(auth_ref, kind="nango", external_id=connection_id, secret_enc="",
                                                 status="active", updated_at=time.time())
 
     async def remove(self, s: AsyncSession, user_id: str, auth_ref: str) -> None:
+        """Delete an app's credential."""
         await ConnectionRepo(s, user_id).delete(auth_ref)
 
+    async def forget(self, s: AsyncSession, user_id: str, auth_ref: str) -> bool:
+        """Remove a sign-in, and first tell the service it's no longer used, where it says how: deleting Atlas's copy
+        alone leaves the tokens working until they expire. Returns whether the service confirmed."""
+        row = await ConnectionRepo(s, user_id).get(auth_ref)
+        told = False
+        if row is not None and row.kind == "oauth2" and self.oauth is not None:
+            refresh = self.cipher.decrypt(row.refresh_enc) if row.refresh_enc else ""
+            access = self.cipher.decrypt(row.secret_enc) if row.secret_enc else ""
+            # ending the refresh token ends the sign-in (and, for most services, its access tokens with it)
+            told = await self.oauth.revoke(s, auth_ref, refresh, "refresh_token") if refresh else False
+            told = await self.oauth.revoke(s, auth_ref, access, "access_token") or told
+        await self.remove(s, user_id, auth_ref)
+        return told
+
     async def mark(self, s: AsyncSession, user_id: str, auth_ref: str, status: str, error: str = "") -> None:
+        """Record a credential's status (expired, invalid…) and the error that showed it."""
         row = await ConnectionRepo(s, user_id).get(auth_ref)
         if row is not None:
             row.status, row.last_error, row.updated_at = status, error[:500], time.time()
@@ -79,6 +99,7 @@ class ConnectionService:
         return "active"
 
     async def list(self, s: AsyncSession, user_id: str) -> list[dict[str, Any]]:
+        """This person's credentials as the app shows them: kind, status, expiry and a masked hint, never the secret."""
         now = time.time()
         out = []
         for c in await ConnectionRepo(s, user_id).list():
@@ -91,6 +112,16 @@ class ConnectionService:
         return out
 
     # ================================================================ connect links
+    @staticmethod
+    async def finished_sign_in(s: AsyncSession, state: str) -> str:
+        """The app a sign-in already finished for (its auth_ref), when its link is opened again; "" otherwise. A
+        sign-in link works once, so the second visit is refused, but it shouldn't read as a failure."""
+        started = await OAuthStateRepo.peek(s, state)
+        if started is None or not started.used:
+            return ""
+        row = await ConnectionRepo(s, started.user_id).get(started.auth_ref)
+        return started.auth_ref if row is not None and row.status == "active" else ""
+
     def link(self, user_id: str, auth_ref: str) -> str:
         """A link the user can open in any browser to sign in or paste a key for this app."""
         st = self._settings()
@@ -99,6 +130,7 @@ class ConnectionService:
         return f"{st.public_base_url.rstrip('/')}/v1/connect/{auth_ref}?t={token}"
 
     def verify_link(self, token: str, auth_ref: str) -> str:
+        """Check a connect link's signed token; the person it's for. Raises PermissionError for an expired or forged link."""
         st = self._settings()
         try:
             claims = jwt.decode(token, st.secret_key, algorithms=["HS256"], audience="atlas-connect")
@@ -115,6 +147,7 @@ class ConnectionService:
 
     # ================================================================ per-run vault
     async def vault(self, s: AsyncSession, user_id: str) -> UserVault:
+        """This person's credentials, decrypted, for one run (expired ones left out, Nango ones fetched)."""
         now = time.time()
         secrets: dict[str, str] = {}
         for c in await ConnectionRepo(s, user_id).list():
@@ -162,12 +195,16 @@ class ConnectionService:
             row = await repo.get(ref)
             if row is not None:
                 row.last_used_at = at
+        wants = getattr(vault, "wants", {})
+        for ref, more in wants.items():                      # the next sign-in asks for the extra access
+            if self.oauth is not None:
+                await self.oauth.add_scopes(s, ref, more)
         for ref, reason in vault.rejected.items():
             row = await repo.get(ref)
             if row is None:
                 continue
             row.status, row.last_error, row.updated_at = "invalid", reason[:500], time.time()
-            if row.kind == "oauth2" and await self._refresh(s, user_id, row):
+            if row.kind == "oauth2" and ref not in wants and await self._refresh(s, user_id, row):
                 recovered.append(ref)
         return recovered
 

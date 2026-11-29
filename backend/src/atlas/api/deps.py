@@ -18,16 +18,25 @@ bearer = HTTPBearer(auto_error=False)
 
 
 def container(request: Request) -> Container:
+    """The app's container, for routes that need its services."""
     return request.app.state.container  # type: ignore[no-any-return]
 
 
 async def db(c: Container = Depends(container)) -> AsyncIterator[AsyncSession]:
+    """A database session for one request. Used through DB, which commits it before the response is sent."""
     async with c.db.session() as s:
         yield s
 
 
+# Every route takes its database session through this. scope="function": what the request wrote is saved before the
+# reply goes out (FastAPI's default saves after it), so a client that acts on the reply at once finds it, e.g. the
+# app's first request after the desktop sign-in made its session.
+DB = Depends(db, scope="function")
+
+
 async def principal(creds: HTTPAuthorizationCredentials | None = Depends(bearer),
                     c: Container = Depends(container)) -> Principal:
+    """The signed-in caller, from the bearer token. Raises Unauthorized without a valid one."""
     if creds is None:
         raise Unauthorized("missing bearer token")
     async with c.db.session() as s:
@@ -48,12 +57,14 @@ def accounts(c: Container = Depends(container)) -> None:
 
 
 def desktop(c: Container = Depends(container)) -> DesktopService:
+    """The desktop (single-user) service; NotFound when Atlas runs with accounts."""
     if c.desktop is None:
         raise NotFound("only in single-user (desktop) mode", code="not_single_user")
     return c.desktop
 
 
 def scoped(scope: str) -> Callable[..., Principal]:
+    """A dependency that gives the signed-in caller only if their token carries `scope`."""
     def dep(p: Principal = Depends(principal)) -> Principal:
         require_scope(p, scope)
         return p
@@ -61,6 +72,7 @@ def scoped(scope: str) -> Callable[..., Principal]:
 
 
 def limiter(request: Request) -> RateLimiter:
+    """The app's rate limiter."""
     return request.app.state.limiter  # type: ignore[no-any-return]
 
 

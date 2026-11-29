@@ -28,6 +28,8 @@ FILES = ("library.json", "jwt.key.keychain", "fernet.key.keychain")    # markers
 
 
 def backup(data_dir: Path, dest: Path, *, keys: dict[str, str] | None = None, passphrase: str = "") -> dict[str, Any]:
+    """Zip what matters in the data folder (Atlas's database, the library's index and folder settings) into `dest`,
+    optionally with the encryption keys, which then need a passphrase."""
     if keys is not None and len(passphrase) < 8:
         raise ValueError("a backup that includes the keys needs a passphrase of at least 8 characters")
     included: list[str] = []

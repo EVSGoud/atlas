@@ -29,14 +29,17 @@ class SessionToolCache:
     loaded: list[str] = field(default_factory=list)
 
     def next_turn(self) -> None:
+        """Move on to the chat's next message."""
         self.turn += 1
 
     def record(self, tool: str, success: bool) -> None:
+        """Note that a tool was used in this turn, and whether it worked."""
         u = self.usage.setdefault(tool, _Usage(last_turn=self.turn))
         u.last_turn, u.calls = self.turn, u.calls + 1
         u.successes += int(success)
 
     def score(self, tool: str, relevance: float = 0.0) -> float:
+        """How much to keep a tool loaded: how relevant it is now, plus how recently, how often and how well it was used."""
         u = self.usage.get(tool)
         if not u:
             return relevance
@@ -70,11 +73,13 @@ class SessionToolCache:
 
     # ---- persistence (sessions table) ----
     def to_dict(self) -> dict:  # type: ignore[type-arg]
+        """The cache as stored with the chat."""
         return {"turn": self.turn, "loaded": self.loaded,
                 "usage": {t: [u.last_turn, u.calls, u.successes] for t, u in self.usage.items()}}
 
     @classmethod
     def from_dict(cls, d: dict | None, *, pinned: list[str], budget: int) -> SessionToolCache:  # type: ignore[type-arg]
+        """The cache from its stored form, with today's pinned tools and budget."""
         cache = cls(pinned=pinned, budget=budget)
         if d:
             cache.turn, cache.loaded = d.get("turn", 0), d.get("loaded", [])

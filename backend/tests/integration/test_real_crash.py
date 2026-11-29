@@ -13,7 +13,7 @@ from atlas.domain.models import Principal, Risk
 from atlas.infra.db import models as m
 from atlas.infra.llm.base import ScriptedLLM
 
-PLAN = {"goal": "Look it up, then save it", "nodes": [
+PLAN = {"needs": [], "goal": "Look it up, then save it", "nodes": [
     {"id": "n1", "type": "tool", "capability": "look up the record"},
     {"id": "n2", "type": "tool", "capability": "save the record", "deps": ["n1"]},
 ]}

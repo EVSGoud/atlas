@@ -27,6 +27,7 @@ MAX_VIEWS_PER_TOOL = 24
 
 
 def build_views(card: ToolCard) -> list[tuple[str, str]]:
+    """The texts a tool is found by, each embedded on its own: its description, each example request and each capability."""
     words = card.name.split("__", 1)[-1].replace("_", " ")
     desc = card.enriched_description or card.description
     views = [("description", f"{card.app} {words}: {desc}")]
@@ -40,6 +41,7 @@ def build_views(card: ToolCard) -> list[tuple[str, str]]:
 
 
 def rrf(*rankings: list[str], k: int = 60) -> dict[str, float]:
+    """Reciprocal rank fusion: merge several best-first rankings into one score per item."""
     fused: dict[str, float] = defaultdict(float)
     for ranking in rankings:
         for rank, key in enumerate(ranking):
@@ -55,6 +57,7 @@ class ToolIndex:
 
     # ---------------------------------------------------------------- write
     async def index_tool(self, s: AsyncSession, tool_id: str, card: ToolCard, embedder: Embedder) -> int:
+        """Store a tool's views and their embeddings, replacing the old ones."""
         views = await ToolRepo(s).replace_views(tool_id, build_views(card))
         vectors = await embedder.embed([v.text for v in views], "document")
         await ToolRepo(s).add_embeddings(embedder.space, [(v.id, vec) for v, vec in zip(views, vectors)])
@@ -75,6 +78,8 @@ class ToolIndex:
     async def search(self, s: AsyncSession, tools: ToolSet, query: str, embedder: Embedder, *,
                      version: int, k: int = 8, boost_apps: set[str] | None = None,
                      allowed: set[str] | None = None) -> list[ToolCard]:
+        """The tools that best match a query: keyword and vector rankings fused, views collapsed to tools, apps the chat
+        uses boosted."""
         cards = [c for c in tools.all() if c.id and (allowed is None or c.name in allowed)]
         if not cards or not query.strip():
             return []
@@ -149,11 +154,13 @@ class ToolIndex:
         return self._vectors[key]
 
     def invalidate(self) -> None:
+        """Drop the in-memory indexes; they're rebuilt on the next search."""
         self._bm25.clear()
         self._vectors.clear()
 
 
 def card_from_row(row: m.ToolRow) -> ToolCard:
+    """A tool card from its database row."""
     data: dict[str, Any] = dict(row.card)
     data.update(id=row.id, owner=row.owner_id or "system", version=row.version, enabled=row.enabled,
                 server_id=row.server_id, source=row.source)

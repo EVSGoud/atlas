@@ -4,8 +4,47 @@ import { load as loadChat } from "./chat.js";
 
 let presets = [];
 
+// ---------------------------------------------------------------- speed and cost
+let prefs = null;
+
+function showPrefs(p) {
+  prefs = p;
+  const r = $("prefs-tools");
+  [r.min, r.max] = p.limits.tool_budget;
+  r.value = p.tool_budget;
+  $("prefs-tools-out").textContent = `${p.tool_budget}${p.tool_budget === p.defaults.tool_budget ? " (default)" : ""}`;
+  $("prefs-enrich").value = p.enrich;
+  const sel = $("prefs-tokens");
+  if (![...sel.options].some((o) => Number(o.value) === p.max_tokens)) {   // a value set elsewhere: still shown
+    sel.insertAdjacentHTML("beforeend", `<option value="${p.max_tokens}">${p.max_tokens.toLocaleString()} tokens</option>`);
+  }
+  sel.value = String(p.max_tokens);
+}
+
+async function loadPrefs() {
+  try { showPrefs(await api("/v1/preferences")); } catch (e) { $("prefs-msg").textContent = e.message; }
+}
+
+async function savePrefs(body, said) {
+  try {
+    showPrefs(await api("/v1/preferences", { method: "PUT", body }));
+    $("prefs-msg").textContent = said;
+  } catch (e) { $("prefs-msg").textContent = e.message; }
+}
+
+$("prefs-tools").addEventListener("input", (e) => { $("prefs-tools-out").textContent = e.target.value; });
+$("prefs-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  savePrefs({ tool_budget: Number($("prefs-tools").value), enrich: $("prefs-enrich").value,
+              max_tokens: Number($("prefs-tokens").value) }, "Saved. New requests use these.");
+});
+$("prefs-reset").addEventListener("click", () => {
+  if (prefs) savePrefs({ ...prefs.defaults }, "Back to the defaults.");
+});
+
 export async function load() {
   loadProfiles();
+  loadPrefs();
   if (!presets.length) {
     try { presets = await api("/v1/models/presets"); } catch (e) { toast(e.message); return; }
     const groups = { hosted: "Hosted APIs", cloud: "Enterprise clouds", gateway: "Gateways", local: "On this computer" };

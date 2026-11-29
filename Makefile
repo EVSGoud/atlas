@@ -1,4 +1,4 @@
-.PHONY: lock install lint typecheck test test-pg test-services check serve demo up up-llm down migrate services smoke dist e2e
+.PHONY: docs lock install lint typecheck test test-pg test-services check serve demo eval-plan up up-llm down migrate services smoke dist e2e
 
 # backend/ is the Python API + worker; frontend/ is the static web app. Both deploy as their own images.
 B := cd backend &&
@@ -27,7 +27,10 @@ test-pg:            ## SQLite + Postgres/pgvector (needs a running Postgres with
 	$(B) ATLAS_TEST_PG_URL=$(PG_URL) pytest -q
 test-services:      ## everything against the compose services: Postgres, Redis, Mailpit (make services first)
 	$(B) ATLAS_TEST_PG_URL=$(PG_URL) ATLAS_TEST_REDIS_URL=$(REDIS_URL) ATLAS_TEST_SMTP_HOST=localhost pytest -q
+docs:               ## rebuild the code docs from the code: docs/code-map/data.js and docs/reference/*.md
+	python docs/code-map/build.py
 check: lint typecheck test
+	python docs/code-map/build.py --check
 	cmp -s LICENSE backend/LICENSE && cmp -s NOTICE backend/NOTICE || (echo "backend/LICENSE or NOTICE is out of date: cp LICENSE NOTICE backend/" && exit 1)
 serve:              ## the desktop app (single-user local mode); opens the browser
 	$(B) atlas serve --open
@@ -36,6 +39,8 @@ dist:               ## build the wheel with the web app inside (pip install it a
 	cp LICENSE NOTICE backend/
 	$(B) python -m build --wheel
 	rm -rf backend/src/atlas/web
+eval-plan:          ## planning eval against local Ollama models: make eval-plan MODELS="qwen3:8b qwen2.5:7b"
+	$(B) python -m evals.planning.run $(foreach m,$(or $(MODELS),qwen3:8b),--model $(m))
 demo:               ## offline narrated walkthrough
 	$(B) python examples/flight_delay/run.py
 services:           ## only the backing services (Postgres, Redis, Mailpit)

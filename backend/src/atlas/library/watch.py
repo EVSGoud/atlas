@@ -29,6 +29,7 @@ class Watcher:
         self._thread: threading.Thread | None = None
 
     def start(self, initial_scan: bool = True) -> None:
+        """Start watching the folders (after an initial scan, by default)."""
         from watchdog.events import FileSystemEvent, FileSystemEventHandler
         from watchdog.observers import Observer
 
@@ -50,10 +51,12 @@ class Watcher:
         self._thread.start()
 
     def touch(self, path: Path) -> None:
+        """Note that a file changed; it's indexed once it stops changing."""
         with self._lock:
             self._pending[str(path)] = time.monotonic()
 
     def stop(self) -> None:
+        """Stop watching."""
         self._stop.set()
         if self._observer is not None:
             self._observer.stop()

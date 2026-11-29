@@ -13,6 +13,7 @@ class Changes:
         self._waiting: dict[str, set[asyncio.Event]] = {}
 
     def notify(self, key: str) -> None:
+        """Wake everyone waiting on this key (a run changed: its live stream sends the update)."""
         for event in self._waiting.get(key, ()):
             event.set()
 

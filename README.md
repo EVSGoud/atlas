@@ -11,11 +11,21 @@ destructive, and can undo what it changed.
   documents, slides, spreadsheets, audio and video. Indexing runs in the background, in batches you can pause.
 - **Uses your computer and your apps:** files, folders, apps and the clipboard on your laptop, plus about 1,000
   tools across 95 apps (GitHub, Gmail, Slack, Stripe, Notion…) with your own keys or sign-ins, and any
-  MCP server or OpenAPI spec you add.
+  OpenAPI spec you add.
+- **Any MCP server:** by its address, as a program on your computer (shown to you and approved first), or picked
+  from the [official MCP Registry](https://registry.modelcontextprotocol.io). Servers that need sign-in use the MCP
+  authorization spec, and a tool can stop mid-step to ask you something.
+- **Runs you can leave:** every run is saved as it goes. A step that changes something waits for your yes, and a
+  paused or interrupted run carries on later, even after a restart.
 - **Any model:** local (Ollama, LM Studio, llama.cpp, vLLM) or hosted (Anthropic, OpenAI, Gemini, OpenRouter,
   Groq, Mistral…).
 
-Apache-2.0. Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for how it works.
+Apache-2.0. Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for how it works,
+[`docs/reference`](docs/reference/README.md) for every file, class and method (also as a clickable
+[code map](docs/code-map/README.md)), and [`docs/ROADMAP.md`](docs/ROADMAP.md) for where it stands and what's still open.
+
+**Status:** a working desktop app, tested end to end against fakes (about 650 tests). It isn't production
+software yet: see [what's missing](docs/ROADMAP.md#where-it-stands).
 
 ## Get started
 
@@ -49,7 +59,7 @@ exact request and asks. Text can carry instructions you never wrote.
 backend/     the Python app: API, planner and executor, tools, the file library (src/atlas), tests, examples
 frontend/    the web app: plain HTML, CSS and JavaScript modules (no build step), plus its nginx image
 deploy/      self-hosting the multi-user server: env template, secret generator, smoke test, model-server overlay
-docs/        architecture
+docs/        architecture, roadmap, the code reference and the clickable code map (make docs rebuilds them)
 ```
 
 | Command | What it does |
@@ -116,31 +126,45 @@ The server calls models over HTTPS, so every model it uses has to be reachable f
 | Auth (accounts) | `POST /v1/auth/register` · `verify-email` · `verify-email/resend` · `login` · `refresh` · `logout` · `logout-all` · `password` · `password/forgot` · `password/reset` · `GET /v1/auth/me` · `GET/DELETE /v1/auth/sessions` · `GET/POST/DELETE /v1/auth/devices` |
 | Models | `GET/POST /v1/models` · `POST /v1/models/{id}/test` · `DELETE /v1/models/{id}` |
 | Connections | `GET /v1/connections` · `PUT/DELETE /v1/connections/{auth_ref}` |
-| Tools | `GET /v1/tools` · `GET /v1/tools/search?q=` · `PATCH /v1/tools/{id}` · `GET/POST /v1/tools/servers` · `POST /v1/tools/servers/{id}/refresh` · `POST /v1/tools/openapi` |
+| Tools | `GET/POST /v1/tools` · `POST /v1/tools/check` · `GET /v1/tools/search?q=` · `GET/PATCH/DELETE /v1/tools/{id}` · `POST /v1/tools/openapi` |
+| MCP servers | `GET/POST /v1/tools/servers` · `POST /v1/tools/servers/{id}/refresh` · `/sign-in` · `PUT /sign-in-app` · `DELETE /v1/tools/servers/{id}` · `GET /v1/tools/registry?q=` · `POST /v1/tools/registry/add` |
 | Policies | `GET/POST /v1/policies` · `DELETE /v1/policies/{id}` · `GET /v1/policies/audit` |
-| Chat & runs | `POST /v1/chat` · `GET /v1/runs` · `GET /v1/runs/{id}` · `/trace` · `POST /approve` · `/answer` · `/undo` |
+| Chat & runs | `POST /v1/chat` · `GET /v1/runs` · `GET /v1/runs/{id}` · `/events` · `/flow` · `/trace` · `POST /approve` · `/answer` · `/stop` · `/undo` |
+| Chats & audit | `GET /v1/conversations` · `GET/DELETE /v1/conversations/{id}` · `GET /v1/audit` |
 
-Runs execute in the background: `POST /v1/chat` returns at once with a run id; poll `GET /v1/runs/{id}`. Add `?wait=true` to block until the run pauses or finishes.
+Runs execute in the background: `POST /v1/chat` returns at once with a run id. Follow it live with `GET /v1/runs/{id}/events` (server-sent events) or poll `GET /v1/runs/{id}`. Add `?wait=true` to block until the run pauses or finishes.
 
 ## Backend layout
 
+Layers, top to bottom. Each may use the ones below it, never the ones above.
+
 ```
 backend/src/atlas/
-  api/            FastAPI app, deps, /v1 routers
-  core/           settings, security (encryption, URL checks), errors, logging
-  domain/         pure logic: models, policy, validator, refs, session cache, journal, guardrails
-  services/       assistant, planner, executor, reactive, catalog, onboarding, models, connections,
-                  policies, auth, desktop (single-user mode), search/ (router, multi-view tool index, BM25)
-  infra/          db/ (ORM, repositories, Alembic migrations), adapters/ (native, http, mcp),
-                  llm/ (providers, prompts), embeddings/, queue/
-  workers/        arq worker
-  container.py    composition root
-  library/        the file library: extraction, models, store, search, folders + background indexing job
+  api/            HTTP: FastAPI app, deps, live streams; v1/ has one thin router per area
+  cli.py          atlas serve [--open] | open | migrate | worker | create-admin | library | catalog | backup
+  workers/        arq worker (cloud mode)
+  container.py    composition root: builds every service once and wires them
+  services/       use cases: assistant (a chat end to end), planner, catalog, onboarding, servers (MCP servers,
+                  registry, sign-in), mcp_auth, oauth, connections, models, policies, chats, auth, desktop, setup
+    run/          the executor, one file per part: engine, steps, calls, questions, approvals, checkpoints,
+                  judgment, finish; state (what's saved between pauses), limits, helpers
+    search/       tool search: BM25, the multi-view tool index, the per-person router
+  integrations/   outside catalogs: ACI.dev import, the official MCP Registry, the discovery benchmark
   plugins/        built-in tools: laptop, library
-  cli.py          atlas serve [--open] | open | migrate | worker | create-admin | library | catalog
+  domain/         pure logic, no I/O: models, policy, plan checks (validate, dataflow, args), refs, journal,
+                  elicitation (a tool's questions), guardrails/
+  infra/          the outside world: db/ (ORM, repositories/ one file per area, Alembic migrations),
+                  adapters/ (mcp, mcp_local, http, native), llm/ (providers, prompts, checked outputs),
+                  embeddings/, queue/, email, rate limits
+  library/        the file library: extraction, models, store, search, folders + background indexing job
+  core/           settings, errors, logging, secret redaction, encryption and URL checks
 backend/examples/flight_delay/   demo plugin (mock apps, scripted LLM) + narrated run
+backend/evals/                    planning and whole-run evals against real models
 backend/tests/unit · tests/integration   (integration runs on SQLite, and on Postgres when ATLAS_TEST_PG_URL is set)
 ```
+
+Routes only read the request and call one service. Repositories for someone's data are built with their user id
+and every query filters on it.
 
 ## Extending with your own built-in tools
 
@@ -168,6 +192,25 @@ This imports ACI.dev's REST integrations (about 970 tools across 98 apps) into t
 atlas catalog benchmark --embedder local     # where the right tool ranks for 60 realistic requests
 atlas catalog enrich                         # LLM-written descriptions + example requests (needs ATLAS_DEFAULT_LLM_*)
 ```
+
+### Adding MCP servers
+
+The **Servers** screen (or `/v1/tools/servers`) adds a server three ways:
+
+- **By address:** a remote server's URL. If it answers "sign in first", press **Sign in**: Atlas finds the
+  server's sign-in service (protected-resource and authorization-server metadata), registers itself, and shows you
+  which site you'll sign in at before sending you there. A service that doesn't let apps register (GitHub's) takes
+  the client id of an OAuth app you create there.
+- **As a program on this computer** (desktop app, owner only): a command such as `npx -y @modelcontextprotocol/server-…`.
+  Atlas shows the exact command and runs nothing until you approve it. The program gets only the environment you
+  give it, keeps running between calls, and is restarted if it crashes. Its log is kept in `~/.atlas/logs/mcp`.
+- **From the official MCP Registry:** search it, fill in what the entry needs, and Atlas builds the command or
+  address from the registry's own entry.
+
+A server's tools go through the same onboarding as any other: a scan of their descriptions for hidden
+instructions, a risk level, and approval before anything that changes something. A tool can also ask you a
+question mid-call (MCP elicitation): it appears in the chat as coming from that tool, and Atlas never passes on a
+form that asks for a password, key or card number.
 
 ### Your vault: signing in and API keys
 

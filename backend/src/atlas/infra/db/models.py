@@ -12,10 +12,12 @@ from atlas.infra.db.types import SealedJSON, SealedText, VectorType
 
 
 def new_id() -> str:
+    """A new random id for a row."""
     return uuid.uuid4().hex
 
 
 def now() -> float:
+    """The time now, in seconds since the epoch."""
     return time.time()
 
 
@@ -162,9 +164,11 @@ class McpServerRow(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     app: Mapped[str] = mapped_column(String(64))
-    url: Mapped[str] = mapped_column(String(500))
+    url: Mapped[str] = mapped_column(String(500))       # a local server: "local: <its command>", for display
     auth_ref: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending | indexing | ready | error
+    command: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)   # a program on this computer (stdio)
+    env_enc: Mapped[str] = mapped_column(Text, default="")                   # its environment variables, encrypted
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending | indexing | ready | needs_sign_in | error
     error: Mapped[str] = mapped_column(Text, default="")
     report: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     updated_at: Mapped[float] = mapped_column(Float, default=now)
@@ -241,6 +245,15 @@ class AuditRow(Base):
     reasons: Mapped[list[Any]] = mapped_column(SealedJSON, default=list)
     context: Mapped[str] = mapped_column(String(16))
     created_at: Mapped[float] = mapped_column(Float, default=now)
+
+
+class RunResult(Base):
+    """A large tool result, stored once instead of inside every save of its run (see AssistantService._stored)."""
+    __tablename__ = "run_results"
+    run_id: Mapped[str] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True)
+    key: Mapped[str] = mapped_column(String(200), primary_key=True)
+    digest: Mapped[str] = mapped_column(String(32))
+    data: Mapped[Any] = mapped_column(SealedJSON)
 
 
 class AuditEvent(Base):

@@ -14,12 +14,11 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from atlas.api.deps import container, db, scoped
+from atlas.api.deps import DB, container, scoped
 from atlas.container import Container
 from atlas.core.errors import BadRequest
 from atlas.core.security import check_outbound_url
 from atlas.domain.models import Principal
-from atlas.infra.db.repositories import LlmProfileRepo
 from atlas.services import llm_onboarding as onboard
 
 router = APIRouter(prefix="/models", tags=["models"])
@@ -47,11 +46,13 @@ def _check_params(c: Container, body: PresetBody) -> dict[str, Any]:
 
 @router.get("/presets")
 async def presets(p: Principal = Depends(scoped("settings"))) -> list[dict[str, Any]]:
+    """GET /v1/models/presets: every supported way to bring a model, with what each needs."""
     return onboard.PRESETS
 
 
 @router.post("/discover")
 async def discover(p: Principal = Depends(scoped("settings")), c: Container = Depends(container)) -> list[dict[str, Any]]:
+    """POST /v1/models/discover: find model servers running on this computer (Ollama, LM Studio…)."""
     if not c.settings.allow_private_endpoints:
         raise BadRequest("local model discovery is only available when Atlas runs on your own machine")
     return await onboard.discover_local(c.outbound)
@@ -60,13 +61,15 @@ async def discover(p: Principal = Depends(scoped("settings")), c: Container = De
 @router.post("/available")
 async def available(body: PresetBody, p: Principal = Depends(scoped("settings")),
                     c: Container = Depends(container)) -> dict[str, Any]:
+    """POST /v1/models/available: the models a provider offers for the given key."""
     _check_params(c, body)
     return {"preset": body.preset, "models": await onboard.available_models(c.outbound, body.preset, body.api_key, body.params)}
 
 
 @router.post("/quick", status_code=201)
-async def quick(body: QuickBody, p: Principal = Depends(scoped("settings")), s: AsyncSession = Depends(db),
+async def quick(body: QuickBody, p: Principal = Depends(scoped("settings")), s: AsyncSession = DB,
                 c: Container = Depends(container)) -> dict[str, Any]:
+    """POST /v1/models/quick: create and test the main (and small) model profiles from a preset in one call."""
     r = _check_params(c, body)
     pr = onboard.preset(body.preset)
     main = body.main_model or pr.get("main", "")
@@ -99,30 +102,35 @@ def _ollama_base(c: Container, base_url: str) -> str:
 @router.get("/ollama")
 async def ollama_list(base_url: str = Query("http://localhost:11434"), p: Principal = Depends(scoped("settings")),
                       c: Container = Depends(container)) -> dict[str, Any]:
+    """GET /v1/models/ollama: the models installed in Ollama, and which are loaded."""
     return await onboard.ollama_models(c.outbound, _ollama_base(c, base_url))
 
 
 @router.post("/ollama/pull")
 async def ollama_pull(body: PullBody, p: Principal = Depends(scoped("settings")),
                       c: Container = Depends(container)) -> dict[str, Any]:
+    """POST /v1/models/ollama/pull: download a model into Ollama."""
     return await onboard.ollama_pull(c.outbound, body.model, _ollama_base(c, body.base_url))
 
 
 @router.delete("/ollama/{model:path}", status_code=204)
 async def ollama_delete(model: str, base_url: str = Query("http://localhost:11434"),
                         p: Principal = Depends(scoped("settings")), c: Container = Depends(container)) -> None:
+    """DELETE /v1/models/ollama/{name}: remove a model from Ollama."""
     await onboard.ollama_delete(c.outbound, model, _ollama_base(c, base_url))
 
 
 @router.get("/openrouter/connect")
-async def openrouter_connect(p: Principal = Depends(scoped("settings")), s: AsyncSession = Depends(db),
+async def openrouter_connect(p: Principal = Depends(scoped("settings")), s: AsyncSession = DB,
                              c: Container = Depends(container)) -> dict[str, str]:
+    """GET /v1/models/openrouter/connect: the address to sign in with OpenRouter."""
     return {"url": await onboard.openrouter_begin(s, p.user_id, c.settings.public_base_url)}
 
 
 @router.get("/openrouter/callback")
-async def openrouter_callback(state: str = Query(""), code: str = Query(""), s: AsyncSession = Depends(db),
+async def openrouter_callback(state: str = Query(""), code: str = Query(""), s: AsyncSession = DB,
                               c: Container = Depends(container)) -> HTMLResponse:
+    """GET /v1/models/openrouter/callback: OpenRouter sends the browser back here with a key, which becomes a profile."""
     try:
         user_id, key = await onboard.openrouter_finish(s, c.outbound, state, code)
     except BadRequest as e:
@@ -148,24 +156,28 @@ class ProfileBody(BaseModel):
 
 
 @router.get("")
-async def list_profiles(p: Principal = Depends(scoped("settings")), s: AsyncSession = Depends(db),
+async def list_profiles(p: Principal = Depends(scoped("settings")), s: AsyncSession = DB,
                         c: Container = Depends(container)) -> list[dict[str, Any]]:
-    return [c.models.public(r) for r in await LlmProfileRepo(s, p.user_id).list()]
+    """GET /v1/models: this person's model profiles (keys masked)."""
+    return await c.models.profiles(s, p.user_id)
 
 
 @router.post("", status_code=201)
 async def create_profile(body: ProfileBody, p: Principal = Depends(scoped("settings")),
-                         s: AsyncSession = Depends(db), c: Container = Depends(container)) -> dict[str, Any]:
+                         s: AsyncSession = DB, c: Container = Depends(container)) -> dict[str, Any]:
+    """POST /v1/models: add a model profile."""
     return await c.models.create_profile(s, p.user_id, **body.model_dump())
 
 
 @router.post("/{profile_id}/test")
-async def test_profile(profile_id: str, p: Principal = Depends(scoped("settings")), s: AsyncSession = Depends(db),
+async def test_profile(profile_id: str, p: Principal = Depends(scoped("settings")), s: AsyncSession = DB,
                        c: Container = Depends(container)) -> dict[str, Any]:
+    """POST /v1/models/{id}/test: call the model once to check it answers, and can do structured output."""
     return await c.models.test_profile(s, p.user_id, profile_id)
 
 
 @router.delete("/{profile_id}", status_code=204)
-async def delete_profile(profile_id: str, p: Principal = Depends(scoped("settings")), s: AsyncSession = Depends(db),
+async def delete_profile(profile_id: str, p: Principal = Depends(scoped("settings")), s: AsyncSession = DB,
                          c: Container = Depends(container)) -> None:
+    """DELETE /v1/models/{id}: remove a model profile."""
     await c.models.delete_profile(s, p.user_id, profile_id)

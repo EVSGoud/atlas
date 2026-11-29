@@ -7,6 +7,8 @@ Checked at bind time (can this tool be offered at all?) and at execute time
 from __future__ import annotations
 
 import fnmatch
+import hashlib
+import json
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -36,6 +38,8 @@ DEFAULT_BY_RISK = {
 
 _RECIPIENT_FIELDS = ("to", "cc", "bcc", "recipients", "attendees", "emails")
 _PATH_FIELDS = ("path", "paths", "file", "files", "folder")
+_PLACE_FIELDS = _RECIPIENT_FIELDS + _PATH_FIELDS + ("url", "link", "endpoint", "target", "channel", "chat_id", "host",
+                                                  "domain", "dst", "destination", "phone", "number")
 
 
 @dataclass
@@ -49,6 +53,7 @@ class Rule:
     reason: str = ""
 
     def matches(self, principal: Principal, card: ToolCard, args: dict[str, Any] | None) -> bool:
+        """Whether this rule applies to this call: the person, the tool name pattern, the context and the argument conditions."""
         if self.owner and self.owner != principal.user_id:
             return False
         if not fnmatch.fnmatch(card.name, self.tool):
@@ -63,6 +68,7 @@ class Rule:
 
     @property
     def unconditional(self) -> bool:
+        """Whether the rule applies whatever the arguments."""
         return not self.when
 
 
@@ -108,6 +114,7 @@ class Grant:
     lifetime: Literal["once", "session", "always"]
     session_id: str | None = None
     created: float = field(default_factory=time.time)
+    scope: str = ""                # where the allowed call went (see destination); "" = anywhere this tool goes
 
 
 class PolicyEngine:
@@ -118,6 +125,7 @@ class PolicyEngine:
 
     @classmethod
     def from_yaml(cls, text: str) -> PolicyEngine:
+        """An engine from rules written in YAML."""
         raw = yaml.safe_load(text) or []
         return cls([Rule(tool=r["tool"], effect=Effect(r["effect"]), layer=r.get("layer", "user"),
                          owner=r.get("owner"), context=r.get("context", "any"),
@@ -134,6 +142,8 @@ class PolicyEngine:
     # ---- execute time ----
     def evaluate(self, principal: Principal, card: ToolCard, args: dict[str, Any],
                  session_id: str | None = None, *, record: bool = True) -> Decision:
+        """Allow, ask or deny for this call: the default for the tool's risk, then the rules that match, then any grant
+        the person gave; with the reasons, recorded for the audit."""
         default = DEFAULT_BY_RISK[card.risk]
         effect = default
         reasons = [f"default for {card.risk.value}: {default.value}"]
@@ -146,7 +156,8 @@ class PolicyEngine:
         elif default is Effect.ASK and any(r.effect is Effect.ALLOW and r.layer == "user" for r in matched):
             # a user's own allow rule may relax a *default* ask; never a deny, never a rule-imposed ask
             effect = Effect.ALLOW
-        if effect is Effect.ASK and self._granted(principal.user_id, card.name, session_id):
+        if effect is Effect.ASK and self._granted(principal.user_id, card.name, session_id, args,
+                                                  card.binding.destination_args):
             effect = Effect.ALLOW
             reasons.append("user grant")
         decision = Decision(effect, reasons)
@@ -157,17 +168,22 @@ class PolicyEngine:
 
     # ---- grants ----
     def grant(self, user_id: str, tool: str, lifetime: Literal["once", "session", "always"],
-              session_id: str | None = None) -> None:
-        self.grants.append(Grant(user_id, tool, lifetime, session_id))
+              session_id: str | None = None, args: dict[str, Any] | None = None, fields: list[str] | None = None) -> None:
+        """Allowing a call, and calls like it. Given the call's arguments, "like it" means the same tool going to the
+        same place (recipients, address, path): allowing an email to Sam doesn't allow one to anyone else."""
+        self.grants.append(Grant(user_id, tool, lifetime, session_id,
+                                 scope=destination(args, fields) if args is not None else ""))
 
-    def granted(self, user_id: str, tool: str, session_id: str | None) -> bool:
+    def granted(self, user_id: str, tool: str, session_id: str | None, args: dict[str, Any] | None = None,
+                fields: list[str] | None = None) -> bool:
         """A standing (session or always) grant, without using up a one-time one."""
-        return any(g.user_id == user_id and g.tool == tool and (g.lifetime == "always" or
+        return any(g.user_id == user_id and g.tool == tool and _covers(g, args, fields) and (g.lifetime == "always" or
                    (g.lifetime == "session" and g.session_id == session_id)) for g in self.grants)
 
-    def _granted(self, user_id: str, tool: str, session_id: str | None) -> bool:
+    def _granted(self, user_id: str, tool: str, session_id: str | None, args: dict[str, Any] | None = None,
+                 fields: list[str] | None = None) -> bool:
         for g in list(self.grants):
-            if g.user_id != user_id or g.tool != tool:
+            if g.user_id != user_id or g.tool != tool or not _covers(g, args, fields):
                 continue
             if g.lifetime == "always":
                 return True
@@ -177,3 +193,19 @@ class PolicyEngine:
                 self.grants.remove(g)
                 return True
         return False
+
+
+def destination(args: dict[str, Any], fields: list[str] | None = None) -> str:
+    """Where a call goes, as a short fingerprint of the arguments that say so: the ones the tool names, or else the usual
+    recipient, address and path names. A call with none of them is fingerprinted whole, so allowing it allows exactly
+    that call again, never anything the tool might send somewhere else."""
+    names = {f.lower() for f in fields} if fields else set(_PLACE_FIELDS)
+    places = sorted((k, sorted(str(x).strip().lower() for x in _flatten_strings(v)))
+                    for k, v in args.items() if k.lower() in names)
+    if not places:
+        return "x" + hashlib.sha256(json.dumps(args, sort_keys=True, default=str).encode()).hexdigest()[:15]
+    return hashlib.sha256(json.dumps(places).encode()).hexdigest()[:16]
+
+
+def _covers(g: Grant, args: dict[str, Any] | None, fields: list[str] | None = None) -> bool:
+    return not g.scope or (args is not None and destination(args, fields) == g.scope)

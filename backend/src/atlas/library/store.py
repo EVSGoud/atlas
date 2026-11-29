@@ -127,10 +127,12 @@ class LibraryStore:
 
     @staticmethod
     def exists(db_path: Path) -> bool:
+        """Whether a library database exists there and isn't empty."""
         return db_path.exists() and db_path.stat().st_size > 0
 
     @contextmanager
     def tx(self) -> Iterator[sqlite3.Connection]:
+        """A write transaction (one at a time)."""
         with self.lock:
             self.db.execute("BEGIN IMMEDIATE")
             try:
@@ -141,6 +143,7 @@ class LibraryStore:
                 raise
 
     def close(self) -> None:
+        """Close the database."""
         with self.lock:
             self.db.close()
 
@@ -152,16 +155,19 @@ class LibraryStore:
                        error=r["error"], seconds=r["seconds"], indexed_at=r["indexed_at"])
 
     def file_by_path(self, path: str) -> FileRow | None:
+        """An indexed file by path, or None."""
         with self.lock:
             r = self.db.execute("SELECT * FROM files WHERE path = ?", (path,)).fetchone()
         return self._file(r) if r else None
 
     def file_by_id(self, file_id: int) -> FileRow | None:
+        """An indexed file by id, or None."""
         with self.lock:
             r = self.db.execute("SELECT * FROM files WHERE id = ?", (file_id,)).fetchone()
         return self._file(r) if r else None
 
     def files_by_sha(self, sha: str) -> list[FileRow]:
+        """Indexed files with this content hash (to spot renames)."""
         with self.lock:
             return [self._file(r) for r in self.db.execute("SELECT * FROM files WHERE sha256 = ?", (sha,))]
 
@@ -173,6 +179,7 @@ class LibraryStore:
                                        (len(prefix), prefix)).fetchone()[0])
 
     def files(self) -> list[FileRow]:
+        """Every indexed file, by path."""
         with self.lock:
             return [self._file(r) for r in self.db.execute("SELECT * FROM files ORDER BY path")]
 
@@ -210,6 +217,7 @@ class LibraryStore:
                       "VALUES (?, ?, ?, ?, ?, 'failed', ?, ?)", (path, size, mtime, sha256, kind, error[:500], time.time()))
 
     def touch(self, file_id: int, mtime: float) -> None:
+        """Record a file's new modification time (its content didn't change)."""
         with self.tx() as c:
             c.execute("UPDATE files SET mtime = ? WHERE id = ?", (mtime, file_id))
 
@@ -220,6 +228,7 @@ class LibraryStore:
             c.execute("UPDATE files SET path = ?, mtime = ? WHERE id = ?", (new_path, mtime, file_id))
 
     def delete_path(self, path: str) -> bool:
+        """Remove a file and everything indexed from it; whether it was there."""
         with self.tx() as c:
             r = c.execute("SELECT id FROM files WHERE path = ?", (path,)).fetchone()
             if r:
@@ -239,12 +248,14 @@ class LibraryStore:
 
     # ================================================================ atoms
     def atom(self, atom_id: int) -> dict[str, Any] | None:
+        """One indexed piece of a file (a chunk, a page, a frame…), or None."""
         with self.lock:
             r = self.db.execute("SELECT a.*, f.path FROM atoms a JOIN files f ON f.id = a.file_id WHERE a.id = ?",
                                 (atom_id,)).fetchone()
         return _atom(r) if r else None
 
     def atoms(self, ids: list[int]) -> dict[int, dict[str, Any]]:
+        """Indexed pieces by id."""
         if not ids:
             return {}
         marks = ",".join("?" * len(ids))
@@ -254,6 +265,7 @@ class LibraryStore:
             return {r["id"]: _atom(r) for r in rows}
 
     def file_atoms(self, file_id: int, kinds: tuple[str, ...]) -> list[dict[str, Any]]:
+        """A file's indexed pieces of the given kinds."""
         marks = ",".join("?" * len(kinds))
         with self.lock:
             rows = self.db.execute(f"SELECT a.id, a.file_id, a.kind, a.page, a.text, a.locator, a.has_image_vec, f.path "  # noqa: S608
@@ -262,6 +274,7 @@ class LibraryStore:
             return [_atom(r) for r in rows]
 
     def blob(self, atom_id: int) -> bytes | None:
+        """The image stored with a piece (a thumbnail, a frame), or None."""
         with self.lock:
             r = self.db.execute("SELECT blob FROM atoms WHERE id = ?", (atom_id,)).fetchone()
         return r["blob"] if r else None
@@ -287,6 +300,7 @@ class LibraryStore:
         return [(int(r[0]), -float(r[1])) for r in rows]
 
     def stats(self) -> dict[str, Any]:
+        """Counts of files and pieces, and the models the index was built with."""
         with self.lock:
             one = lambda sql: self.db.execute(sql).fetchone()[0]  # noqa: E731
             meta = {r["key"]: r["value"] for r in self.db.execute("SELECT key, value FROM meta")}

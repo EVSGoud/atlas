@@ -32,9 +32,11 @@ class SealedText(TypeDecorator[str]):
         return UNREADABLE
 
     def process_bind_param(self, value: Any, dialect: Dialect) -> Any:
+        """Encrypt a value on its way into the database."""
         return None if value is None else SEALED + dialect.atlas_cipher.encrypt(self._dumps(value))  # type: ignore[attr-defined]
 
     def process_result_value(self, value: Any, dialect: Dialect) -> Any:
+        """Decrypt a value on its way out (rows written before encryption are read as they are)."""
         if value is None:
             return None
         if not isinstance(value, str) or not value.startswith(SEALED):
@@ -72,12 +74,14 @@ class VectorType(TypeDecorator[list[float]]):
     cache_ok = True
 
     def load_dialect_impl(self, dialect: Dialect) -> TypeEngine[Any]:
+        """A pgvector column on Postgres, bytes on SQLite."""
         if dialect.name == "postgresql":
             from pgvector.sqlalchemy import Vector
             return dialect.type_descriptor(Vector())
         return dialect.type_descriptor(LargeBinary())
 
     def process_bind_param(self, value: Any, dialect: Dialect) -> Any:
+        """A vector on its way into the database: a list on Postgres, packed float32 bytes on SQLite."""
         if value is None:
             return None
         if dialect.name == "postgresql":
@@ -85,6 +89,7 @@ class VectorType(TypeDecorator[list[float]]):
         return np.asarray(value, dtype=np.float32).tobytes()
 
     def process_result_value(self, value: Any, dialect: Dialect) -> Any:
+        """A vector on its way out, as a list of floats."""
         if value is None:
             return None
         if isinstance(value, (bytes, bytearray, memoryview)):

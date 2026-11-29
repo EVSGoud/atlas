@@ -2,10 +2,11 @@
 import { $, api, button, esc, store, stream, toast } from "../core.js";
 import { icon } from "../icons.js";
 import { ago, appName, appTile, toolLabel } from "../ui.js";
+import { showFlow } from "./flow.js";
 
-const FINAL = new Set(["done", "failed", "cancelled", "out_of_scope", "refused", "waiting", "expired"]);
-export const STATUS = { done: "good", waiting: "warn", failed: "bad", cancelled: "muted", out_of_scope: "info", refused: "bad", expired: "muted" };
-export const LABEL = { done: "Done", waiting: "Needs you", failed: "Failed", cancelled: "Cancelled", out_of_scope: "Can't do that", expired: "Expired",
+const FINAL = new Set(["done", "partial", "failed", "cancelled", "out_of_scope", "refused", "waiting", "expired"]);
+export const STATUS = { done: "good", partial: "warn", waiting: "warn", failed: "bad", cancelled: "muted", out_of_scope: "info", refused: "bad", expired: "muted" };
+export const LABEL = { done: "Done", partial: "Partly done", waiting: "Needs you", failed: "Failed", cancelled: "Cancelled", out_of_scope: "Can't do that", expired: "Expired",
                        refused: "Refused", running: "Running", planning: "Planning", queued: "Queued" };
 const newId = () => `web-${Math.random().toString(36).slice(2, 10)}`;
 let conversation = store.get("atlas.session") || newId();
@@ -23,6 +24,23 @@ const grow = () => { const t = $("chat-input"); t.style.height = "auto"; t.style
 $("chat-input").addEventListener("input", grow);
 const started = () => { $("chat-empty").hidden = $("thread").children.length > 0; };
 
+// One request at a time per chat: while this chat's request is working or waiting on you, the box is off (the
+// server refuses a second one too). Other chats stay free.
+const SETTLED = new Set(["done", "partial", "failed", "cancelled", "out_of_scope", "refused", "expired"]);
+let locked = false;
+function lock(sending = false) {
+  const busy = [...runCards.values()].find((c) => c.status && !SETTLED.has(c.status));
+  const was = locked;
+  locked = sending || Boolean(busy);
+  const input = $("chat-input");
+  input.disabled = $("chat-send").disabled = locked;
+  for (const chip of $("chat-suggestions").querySelectorAll("button")) chip.disabled = locked;
+  input.placeholder = !locked ? "Ask Atlas to do something…"
+    : busy && busy.status === "waiting" ? "Answer or approve above to carry on, or stop it. A new chat is free."
+    : "Atlas is working on this… A new chat is free.";
+  if (was && !locked) input.focus();
+}
+
 function useChat(id) {
   conversation = id;
   onScreen = id;
@@ -30,6 +48,7 @@ function useChat(id) {
   runCards.clear();
   $("thread").innerHTML = "";
   started();
+  lock();
 }
 
 function bubble(text) {
@@ -97,16 +116,17 @@ export async function load() {
 $("chat-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const text = $("chat-input").value.trim();
-  if (!text) return;
-  $("chat-input").value = "";
-  grow();
-  bubble(text);
-  started();
+  if (!text || locked) return;
+  lock(true);                                      // no second send while this one is on its way
   try {
     const run = await api("/v1/chat", { method: "POST", body: { session_id: conversation, message: text } });
+    $("chat-input").value = "";
+    grow();
+    bubble(text);
+    started();
     showRun(run.run_id, run);
     listChats();
-  } catch (err) { toast(err.message); }
+  } catch (err) { toast(err.message); lock(); }    // refused: the text stays in the box
 });
 $("chat-input").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("chat-form").requestSubmit(); }
@@ -138,7 +158,7 @@ async function poll(runId, card) {
     let run = null;
     for (let i = 0; i < 200; i++) {          // the server sends each change and ends a stream every few minutes
       await stream(`/v1/runs/${runId}/events`, (d) => { run = d.run; paintRun(card, d.run, d.trace); });
-      const waitingForConnect = run && run.status === "waiting" && run.pending && run.pending.kind === "connect";
+      const waitingForConnect = run && run.status === "waiting" && run.pending && ["connect", "sign_in"].includes(run.pending.kind);
       if (run && FINAL.has(run.status) && !waitingForConnect) break;     // a sign-in resumes on its own: keep watching
       await new Promise((r) => setTimeout(r, 500));
     }
@@ -160,9 +180,11 @@ function paintRun(card, run, trace) {
   const missing = (run.missing || []).map((m) =>
     `<li>${esc(m.need)}${m.closest && m.closest.length ? ` · closest: ${esc(m.closest.join("; "))}` : ""}${m.blocked && m.blocked.length ? ` · turned off by your rules: ${esc(m.blocked.join(", "))}` : ""}</li>`).join("");
   const events = (trace || []).slice(-40).map((e) => `<li>${esc(e.event)} ${esc(e.tool || e.node || "")}</li>`).join("");
+  const timing = timingLine(run.timings);
   card.innerHTML = `
     <div class="run-head"><b>${esc(run.goal || run.request || "")}</b>
-      <span class="pill ${STATUS[run.status] || "info"}">${esc(LABEL[run.status] || run.status.replaceAll("_", " "))}</span></div>
+      <span class="pill ${STATUS[run.status] || "info"}">${esc(run.status === "done" && (run.notes || []).some((n) => n.startsWith("Nothing found"))
+        ? "Done: nothing found" : LABEL[run.status] || run.status.replaceAll("_", " "))}</span></div>
     ${steps ? `<ul class="steps">${steps}</ul>` : ""}
     ${discovery}
     <div class="pending-slot"></div>
@@ -170,14 +192,59 @@ function paintRun(card, run, trace) {
     ${missing ? `<ul class="small">${missing}</ul>` : ""}
     ${run.undo_report ? `<p class="muted small">Undo: ${esc(run.undo_report.join("; "))}</p>` : ""}
     <div class="row actions"></div>
-    ${events ? `<details class="trace"><summary>What happened (${trace.length} events)</summary><ol>${events}</ol></details>` : ""}`;
+    ${(run.plan || []).length ? `<details class="flow-wrap"><summary>Flow</summary><div class="flow-box"></div></details>` : ""}
+    ${events ? `<details class="trace"><summary>What happened (${trace.length} events)</summary><ol>${events}</ol></details>` : ""}
+    ${timing}`;
+  // the flow stays open across live updates (each repaints the card), and follows the run while it's open
+  const flow = card.querySelector(".flow-wrap");
+  if (flow) {
+    card.flowState = card.flowState || {};
+    flow.open = Boolean(card.flowState.open);
+    flow.addEventListener("toggle", () => {
+      card.flowState.open = flow.open;
+      if (flow.open) showFlow(flow.querySelector(".flow-box"), run.run_id, card.flowState);
+    });
+    if (flow.open) showFlow(flow.querySelector(".flow-box"), run.run_id, card.flowState);
+  }
+  card.status = run.status;
+  lock();
   const slot = card.querySelector(".pending-slot"), actions = card.querySelector(".actions");
   if (run.status === "waiting" && run.pending) slot.append(pendingBox(run));
-  if (["done", "failed", "expired"].includes(run.status) && run.can_undo && !run.undo_report) {
+  if (["done", "partial", "failed", "expired"].includes(run.status) && run.can_undo && !run.undo_report) {
     actions.append(button("Undo what it changed", "ghost small", async () => {
       await api(`/v1/runs/${run.run_id}/undo?wait=true`, { method: "POST" }); poll(run.run_id, card);
     }));
   }
+}
+
+// Where the time went: tool search, planning, each model call (tokens and speed when the model says) and tools.
+function timingLine(t) {
+  if (!t || t.planning_ms === undefined) return "";
+  const s = (ms) => (ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms)} ms`);
+  const llm = t.llm || [], tools = t.tools || [];
+  const modelMs = llm.reduce((a, c) => a + (c.ms || 0), 0), toolMs = tools.reduce((a, c) => a + (c.ms || 0), 0);
+  const calls = llm.map((c) => {
+    const speed = c.out && c.write_s ? ` · ${c.out} tokens at ${Math.round(c.out / c.write_s)}/s` : c.out ? ` · ${c.out} tokens out` : "";
+    const load = c.load_s >= 0.5 ? ` · loading the model ${c.load_s.toFixed(1)} s` : "";
+    return `<li>${esc(c.purpose)} (${esc(c.model || "")}): ${s(c.ms)}${speed}${load}</li>`;
+  }).join("");
+  const summary = `Found tools in ${s(t.search_ms || 0)} · planned in ${s(t.planning_ms)} · ` +
+    `${llm.length} model call${llm.length === 1 ? "" : "s"} ${s(modelMs)}` + (tools.length ? ` · ${tools.length} tool call${tools.length === 1 ? "" : "s"} ${s(toolMs)}` : "");
+  return `<details class="trace"><summary>${esc(summary)}</summary><ol>${calls}${tools.map((c) => `<li>${esc(c.tool)}: ${s(c.ms)}</li>`).join("")}</ol></details>`;
+}
+
+// The server chooses where its sign-in page is, so the person sees that site before going there (as in Servers).
+async function signInToServer(s) {
+  let r;
+  try {
+    r = await api(`/v1/tools/servers/${s.id}/sign-in`, { method: "POST" });
+  } catch (err) {
+    toast(/register themselves/.test(err.message) ? `${err.message}. Do that in Tools → Servers.` : err.message);
+    return;
+  }
+  const other = r.same_site ? "" : `\n\nThis is a different site from the server (${r.server_at}). Only continue if you expected that.`;
+  if (!confirm(`You'll sign in to ${s.app} at ${r.signs_in_at}.${other}\n\nCheck the address bar there before you type a password.`)) return;
+  window.open(r.sign_in_url, "_blank", "noopener");
 }
 
 function pendingBox(run) {
@@ -189,12 +256,22 @@ function pendingBox(run) {
   };
   const row = document.createElement("div");
   row.className = "row";
-  if (p.kind === "approval" && p.step) {          // one call that would send data off this computer
-    box.innerHTML = `<b>${esc(p.message)}</b><span class="muted small">Check where it goes and what it sends. Text in files, emails and web pages can carry instructions you didn't write.</span>
-      <pre class="mono">${esc(JSON.stringify(p.args, null, 1).slice(0, 2000))}</pre>`;
-    row.append(button("Allow once", "", resume("approve", {})),
-      button("Allow for this chat", "ghost", resume("approve", { grant: "session" })),
-      button("Skip this", "ghost", resume("approve", { reject_branches: [p.branch || "step"] })),
+  if (p.kind === "approval" && p.step) {          // calls about to run: each shown exactly, each its own yes or no
+    const calls = p.calls && p.calls.length ? p.calls : [{ key: "step", tool: p.tool, args: p.args }];
+    box.innerHTML = `<b>${esc(p.message)}</b><span class="muted small">Check where each goes and what it sends. Text in files, emails and web pages can carry instructions you didn't write.</span>`;
+    const list = document.createElement("div");
+    list.className = "checks";
+    for (const c of calls) {
+      const text = JSON.stringify(c.args, null, 1);
+      list.insertAdjacentHTML("beforeend", `<label><input type="checkbox" checked data-key="${esc(c.key)}"${calls.length === 1 ? " hidden" : ""}>
+        <span><b>${esc(toolLabel(c.tool))}</b> <span class="muted small">${esc(appName(c.tool.split("__")[0]))}${c.why ? ` · ${esc(c.why)}` : ""}</span></span></label>
+        <pre class="mono">${esc(text.slice(0, 2000))}${text.length > 2000 ? "\n… (shortened)" : ""}</pre>`);
+    }
+    box.append(list);
+    const unticked = () => [...list.querySelectorAll("input[data-key]")].filter((x) => !x.checked).map((x) => x.dataset.key);
+    row.append(button(calls.length > 1 ? "Allow ticked" : "Allow once", "", async () => resume("approve", { reject_branches: unticked() })()),
+      button("Allow for this chat", "ghost", async () => resume("approve", { reject_branches: unticked(), grant: "session" })()),
+      button(calls.length > 1 ? "Skip all" : "Skip this", "ghost", resume("approve", { reject_branches: ["step"] })),
       button("Cancel and undo", "danger", resume("approve", { cancel: true })));
   } else if (p.kind === "approval") {
     box.innerHTML = `<b>${esc(p.message || "Approve the next steps?")}</b>`;
@@ -217,11 +294,41 @@ function pendingBox(run) {
       await resume("approve", { reject_branches: reject })();
     }), button("Cancel and undo", "danger", resume("approve", { cancel: true })));
     if (branches.length) row.insertAdjacentHTML("afterbegin", `<span class="muted small">Untick anything you don't want.</span>`);
+  } else if (p.kind === "question" && p.elicitation) {
+    // a tool's own question: its words are the tool's, shown as such; the answer goes back to that tool only
+    const q = p.elicitation;
+    box.innerHTML = `<b>${esc(p.question)}</b><span class="muted small">This question comes from ${esc(q.server)}, not from Atlas. Never type a password here.</span>`;
+    if (q.mode === "url") {
+      const a = document.createElement("a");
+      a.href = q.url; a.target = "_blank"; a.rel = "noopener noreferrer"; a.className = "button-link";
+      a.textContent = `Open ${q.host}`;
+      row.append(a, button("I've done it", "", resume("answer", { text: "done" })),
+        button("No thanks", "ghost", resume("answer", { text: "no", decline: true })), button("Stop", "ghost", resume("stop", {})));
+    } else {
+      const form = document.createElement("div");
+      form.className = "form-grid";
+      (q.fields || []).forEach((f, i) => {
+        const id = `el-${run.run_id}-${i}`;
+        const label = `${esc(f.title)}${f.required ? "" : " (optional)"}${f.description ? ` <span class="muted small">${esc(f.description)}</span>` : ""}`;
+        const control = f.options.length ? `<select id="${id}" data-field="${esc(f.name)}">${f.options.map((o) => `<option${o === f.default ? " selected" : ""}>${esc(o)}</option>`).join("")}</select>`
+          : f.type === "boolean" ? `<select id="${id}" data-field="${esc(f.name)}"><option value="yes">Yes</option><option value="no">No</option></select>`
+          : `<input id="${id}" data-field="${esc(f.name)}" ${f.type === "number" || f.type === "integer" ? 'inputmode="decimal"' : ""} value="${esc(f.default ?? "")}" autocomplete="off">`;
+        form.insertAdjacentHTML("beforeend", `<label for="${id}">${label}${control}</label>`);
+      });
+      box.append(form);
+      const fields = () => Object.fromEntries([...form.querySelectorAll("[data-field]")].filter((x) => x.value.trim()).map((x) => [x.dataset.field, x.value.trim()]));
+      row.append(button("Send", "", async () => {
+        const given = fields();
+        await resume("answer", { text: Object.values(given).join(", ") || "answered", fields: given })();
+      }), button("No thanks", "ghost", resume("answer", { text: "no", decline: true })), button("Stop", "ghost", resume("stop", {})));
+    }
   } else if (p.kind === "question") {
     box.innerHTML = `<b>${esc(p.question || "Atlas has a question")}</b>`;
+    for (const option of p.options || []) row.append(button(option, "ghost", resume("answer", { text: option })));
     const input = document.createElement("input");
-    input.placeholder = "Your answer";
-    row.append(input, button("Answer", "", async () => { if (input.value.trim()) await resume("answer", { text: input.value.trim() })(); }));
+    input.placeholder = (p.options || []).length ? "Or type an answer" : "Your answer";
+    row.append(input, button("Answer", "", async () => { if (input.value.trim()) await resume("answer", { text: input.value.trim() })(); }),
+      button("Stop", "ghost", resume("stop", {})));
   } else if (p.kind === "connect") {
     box.innerHTML = `<b>${esc(p.message || "Connect an app to continue")}</b><span class="muted small">Opens in a new tab. When you finish, this request continues by itself.</span>`;
     for (const app of p.apps || [p.app]) {
@@ -230,11 +337,23 @@ function pendingBox(run) {
       a.href = (p.connect_urls || {})[app] || p.connect_url;
       a.target = "_blank";
       a.rel = "noopener";
-      a.textContent = how === "oauth" ? `Sign in to ${app}` : how === "api_key" ? `Add your ${app} key` : `Connect ${app}`;
+      const name = (p.names || {})[app] || app;          // an MCP server's sign-in is named by its id; show its name
+      a.textContent = how === "oauth" ? `Sign in to ${name}` : how === "api_key" ? `Add your ${name} key` : `Connect ${name}`;
       a.className = "button-link";
       row.append(a);
     }
-    row.append(button("I've connected it", "ghost small", resume("answer", { text: "connected" })));
+    row.append(button("I've connected it", "ghost small", resume("answer", { text: "connected" })),
+      button("Stop", "ghost small", resume("stop", {})));
+  } else if (p.kind === "sign_in") {
+    // an MCP server that shows nothing until you sign in (Notion's): sign in, and the request is planned then
+    box.innerHTML = `<b>${esc(p.message)}</b><span class="muted small">Opens in a new tab. When you finish, Atlas reads its tools and carries on by itself.</span>`;
+    const done = new Set(p.signed_in || []);
+    for (const s of p.servers || []) {
+      if (done.has(`mcp-${s.id}`)) row.insertAdjacentHTML("beforeend", `<span class="pill good">Signed in to ${esc(s.app)} ✓</span>`);
+      else row.append(button(`Sign in to ${s.app}`, "", () => signInToServer(s)));
+    }
+    if ((p.servers || []).some((s) => !done.has(`mcp-${s.id}`))) row.append(button("I've signed in", "ghost small", resume("answer", { text: "signed in" })));
+    row.append(button("Stop", "ghost small", resume("stop", {})));
   }
   box.append(row);
   if (p.expires_at) {

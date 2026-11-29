@@ -58,7 +58,7 @@ async def test_a_patch_keeps_the_mark():
     run = ex.start(ME, Plan(goal="g", request="r", saw_history=True, nodes=[PlanNode(id="n1", tool=NOTE.name)]))
 
     class Router:
-        async def resolve_capability(self, *a: Any) -> ToolCard:
+        async def resolve_capability(self, *a: Any, **k: Any) -> ToolCard:
             return NOTE
 
     run.ctx = RunContext(principal=ME, tools=ToolSet("u1", [NOTE]), router=cast(Any, Router()), policy=PolicyEngine(),

@@ -21,12 +21,20 @@ class NotConnected(Exception):
 class Vault(Protocol):
     """One user's credentials. Tokens never reach the model."""
 
-    def is_connected(self, user_id: str, auth_ref: str) -> bool: ...
-    def auth_headers(self, user_id: str, auth_ref: str) -> dict[str, str]: ...
-    def secret(self, user_id: str, auth_ref: str) -> str: ...
-    def connect_url(self, user_id: str, auth_ref: str) -> str: ...
-    def how_to_connect(self, auth_ref: str) -> str: ...
-    def reject(self, auth_ref: str, reason: str) -> None: ...
+    def is_connected(self, user_id: str, auth_ref: str) -> bool:
+        """Whether this person has a credential for the app."""
+    def auth_headers(self, user_id: str, auth_ref: str) -> dict[str, str]:
+        """The HTTP headers that sign a request in as this person for the app."""
+    def secret(self, user_id: str, auth_ref: str) -> str:
+        """This person's credential for the app."""
+    def connect_url(self, user_id: str, auth_ref: str) -> str:
+        """A link for this person to connect the app (sign in, or paste a key)."""
+    def how_to_connect(self, auth_ref: str) -> str:
+        """How the app is connected: "oauth" (sign in), "api_key" or "token"."""
+    def reject(self, auth_ref: str, reason: str) -> None:
+        """The app refused the credential: stop using it for this run (afterwards it is renewed, or the person asked again)."""
+    def want_more(self, auth_ref: str, scopes: str) -> None:
+        """Note that the app asked for more access than the sign-in gave, so the next sign-in asks for it."""
 
 
 class UserVault:
@@ -45,16 +53,19 @@ class UserVault:
         self._link = link
         self.rejected: dict[str, str] = {}
         self.used: dict[str, float] = {}
+        self.wants: dict[str, str] = {}          # access a service asked for that the sign-in doesn't have
 
     def _check(self, user_id: str) -> None:
         if user_id != self.user_id:
             raise PermissionError("vault belongs to another user")
 
     def is_connected(self, user_id: str, auth_ref: str) -> bool:
+        """Whether this person has a credential for the app (only ever for the vault's own person)."""
         self._check(user_id)
         return auth_ref in self._secrets
 
     def auth_headers(self, user_id: str, auth_ref: str) -> dict[str, str]:
+        """A bearer Authorization header with this person's credential for the app."""
         return {"Authorization": f"Bearer {self.secret(user_id, auth_ref)}"}
 
     def secret(self, user_id: str, auth_ref: str) -> str:
@@ -67,16 +78,23 @@ class UserVault:
         return self._secrets[auth_ref]
 
     def connect_url(self, user_id: str, auth_ref: str) -> str:
+        """A signed link for this person to connect the app."""
         self._check(user_id)
         return self._link(auth_ref) if self._link else f"{self.connect_base}/{auth_ref}"
 
     def how_to_connect(self, auth_ref: str) -> str:
+        """How the app is connected: "oauth", "api_key" or "token" (the default)."""
         return self._how.get(auth_ref, "token")
 
     def reject(self, auth_ref: str, reason: str) -> None:
         """The API refused this credential (401): stop using it for the rest of the run."""
         self._secrets.pop(auth_ref, None)
         self.rejected[auth_ref] = reason
+
+    def want_more(self, auth_ref: str, scopes: str) -> None:
+        """The service said the sign-in works but needs more access (insufficient_scope): the next sign-in asks for
+        it. Renewing the token wouldn't help, since a renewed token has the same access."""
+        self.wants[auth_ref] = " ".join(dict.fromkeys((self.wants.get(auth_ref, "") + " " + scopes).split()))
 
 
 @dataclass
@@ -87,4 +105,5 @@ class CallContext:
 
 
 class Adapter(Protocol):
-    async def call(self, card: ToolCard, args: dict[str, Any], ctx: CallContext) -> ToolResult: ...
+    async def call(self, card: ToolCard, args: dict[str, Any], ctx: CallContext) -> ToolResult:
+        """Call one tool with these arguments, as the person in `ctx`; the result, or what went wrong, as a ToolResult."""

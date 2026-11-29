@@ -56,6 +56,11 @@ class Binding(BaseModel):
     max_retries: int = 2
     idempotent: bool = False
     egress: bool = False                        # a native tool that can reach beyond this computer (opens links, runs apps)
+    # non-empty: every call is shown to the user and waits for a yes, with this as the reason ("opens a web page
+    # in your browser"), whatever its risk and wherever its arguments came from
+    confirm: str = ""
+    ranked: bool = False                        # results come best first (with a "score" when it can tell)
+    destination_args: list[str] = Field(default_factory=list)   # the arguments that say where a call goes
     expected_output: dict[str, Any] | None = None   # JSON-schema-ish: {"type": "object", "required": [...]}
     postconditions: list[str] = Field(default_factory=list)  # e.g. ["nonempty:slots"]
     saga: SagaSpec = Field(default_factory=SagaSpec)
@@ -72,6 +77,8 @@ class ToolCard(BaseModel):
     capabilities: list[str] = Field(default_factory=list)  # e.g. ["find free slots"]
     tags: list[str] = Field(default_factory=list)
     input_schema: dict[str, Any] = Field(default_factory=lambda: {"type": "object", "properties": {}})
+    # example argument objects (valid against input_schema): show the model the shape of a good call
+    input_examples: list[dict[str, Any]] = Field(default_factory=list)
     risk: Risk = Risk.READ
     owner: str = "system"                        # "system" or a user_id
     enabled: bool = True
@@ -81,10 +88,12 @@ class ToolCard(BaseModel):
     binding: Binding
 
     def schema_hash(self) -> str:
+        """A short hash of what the tool says it does and takes: it changes when the tool does."""
         blob = json.dumps({"d": self.description, "s": self.input_schema}, sort_keys=True)
         return hashlib.sha256(blob.encode()).hexdigest()[:16]
 
     def search_text(self) -> str:
+        """All the words the tool can be found by, in one string."""
         return " ".join([
             self.name.replace("__", " ").replace("_", " "), self.app, self.description,
             self.enriched_description, " ".join(self.example_queries),
@@ -118,6 +127,7 @@ class ToolContract(BaseModel):
     auth_scheme: dict[str, Any] | None = None
     capabilities: list[str] = Field(default_factory=list, max_length=6)
     example_queries: list[str] = Field(default_factory=list, max_length=10)
+    destination_args: list[str] = Field(default_factory=list, max_length=10)   # where a call goes: to, channel, url…
 
 
 class ToolResult(BaseModel):
@@ -153,6 +163,10 @@ class PlanNode(BaseModel):
     foreach: str | None = None                  # "${n4.affected}" fan-out
     contingencies: list[Contingency] = Field(default_factory=list)
     show: list[str] = Field(default_factory=list)   # approval: refs to display
+    returns: list[str] = Field(default_factory=list)  # judgment: the fields it works out
+    criteria: str = ""                          # judgment: how to judge, from the user's own words
+    ask_if: str = ""                            # judgment: when only the user can decide
+    origin: Literal["plan", "repair", "replan"] = "plan"   # repair and replan steps were written after reading tool output
     # set by the reactive handler on patched nodes: run once for this branch only
     branch: str | None = None
     item_ctx: dict[str, Any] | None = None
@@ -165,14 +179,20 @@ class Plan(BaseModel):
     discovery: dict[str, Any] = Field(default_factory=dict)   # scope expansion: gaps found, tools added
     request: str = ""                           # what the user said, word for word
     saw_history: bool = False                   # planned with earlier messages in view: see Executor._outbound
+    # parts of the request no tool can do: the plan does the rest, after the user agrees (Planner.partial)
+    unsupported: list[dict[str, str]] = Field(default_factory=list)
+    needs: list[dict[str, str]] = Field(default_factory=list)   # {outcome, tool}: what "done" means, checked at the end
+    menu: list[str] = Field(default_factory=list)               # the tools the planner had; a replan may use only these
 
     def node(self, node_id: str) -> PlanNode:
+        """A step by id; KeyError if there's none."""
         for n in self.nodes:
             if n.id == node_id:
                 return n
         raise KeyError(node_id)
 
     def descendants(self, node_id: str) -> set[str]:
+        """Every step that depends on this one, directly or not."""
         out: set[str] = set()
         frontier = [node_id]
         while frontier:
@@ -208,10 +228,13 @@ class ToolSet:
                 self._by_name[c.name] = c
 
     def get(self, name: str) -> ToolCard | None:
+        """A tool by name, or None."""
         return self._by_name.get(name)
 
     def all(self) -> list[ToolCard]:
+        """Every tool in the set."""
         return list(self._by_name.values())
 
     def __len__(self) -> int:
+        """How many tools are in the set."""
         return len(self._by_name)

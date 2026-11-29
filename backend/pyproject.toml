@@ -36,7 +36,7 @@ dependencies = [
   "sqlalchemy[asyncio]>=2.0.30",
   "alembic>=1.13",
   "aiosqlite>=0.20",
-  "mcp>=1.9",
+  "mcp>=2.3,<3",                                        # 2.3: elicitation, the stdio client and the auth helpers
   "python-multipart>=0.0.9",
   "keyring>=25",                                        # local mode keeps its keys in the OS keychain
 ]

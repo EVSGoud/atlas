@@ -2,7 +2,7 @@
 
     hit@1    the top result is right
     hit@5    in the first five
-    hit@12   in the planner's default menu (ATLAS_TOOL_BUDGET = 12): the planner can see it at once
+    hit@12   in the first twelve (the old menu size, kept as the comparison point; the menu is now 25)
     MRR      mean reciprocal rank (1.0 = always first)
 
 A miss beyond 12 isn't fatal (scope expansion searches again with the planner's words for the
@@ -25,10 +25,12 @@ from atlas.services.search.tool_index import ToolIndex
 
 
 def default_cases() -> list[dict[str, Any]]:
+    """The built-in benchmark requests, each with the tool that should be found."""
     return json.loads(resources.files("atlas.integrations").joinpath("discovery_cases.json").read_text(encoding="utf-8"))
 
 
 def load_cases(path: Path | None) -> list[dict[str, Any]]:
+    """Benchmark cases from a file, or the built-in ones."""
     return json.loads(path.read_text(encoding="utf-8")) if path else default_cases()
 
 
@@ -45,6 +47,7 @@ class Result:
     seconds: float = 0.0
 
     def summary(self) -> dict[str, Any]:
+        """The scores: how often the right tool came first, in the top 5 and top 12, and the mean reciprocal rank."""
         n = max(self.cases, 1)
         return {"embedding": self.space, "cases": self.cases, "hit@1": round(self.hit1 / n, 3),
                 "hit@5": round(self.hit5 / n, 3), "hit@12": round(self.hit12 / n, 3), "MRR": round(self.rr / n, 3),
@@ -53,6 +56,7 @@ class Result:
 
 async def run(s: AsyncSession, catalog: CatalogService, index: ToolIndex, embedder: Embedder,
               cases: list[dict[str, Any]], user_id: str = "benchmark", depth: int = 30) -> Result:
+    """Run the benchmark: search the registry for each request and score where the right tool lands."""
     t0 = time.time()
     tools = await catalog.toolset(s, user_id)
     names = {c.name for c in tools.all()}

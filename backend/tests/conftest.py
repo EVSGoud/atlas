@@ -20,6 +20,7 @@ from atlas.core.config import Settings
 
 PG_URL = os.getenv("ATLAS_TEST_PG_URL", "")
 os.environ.setdefault("ATLAS_KEYCHAIN", "false")       # tests don't fill the real OS keychain
+os.environ.setdefault("ATLAS_DEFAULT_EMBEDDING_PROVIDER", "hashing")   # deterministic, no model download
 DEMO_PLUGIN = "examples.flight_delay.world"
 PASSWORD = "long-password-1"
 

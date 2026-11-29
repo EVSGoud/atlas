@@ -38,6 +38,7 @@ class ModelHub:
     # ------------------------------------------------------------------ text space
     @property
     def text(self) -> Any:
+        """The text embedding model, loaded on first use."""
         with self._lock:
             if self._text is None:
                 from sentence_transformers import SentenceTransformer
@@ -46,11 +47,13 @@ class ModelHub:
 
     @property
     def text_dim(self) -> int:
+        """The length of the text model's vectors."""
         m = self.text
         get = getattr(m, "get_embedding_dimension", None) or m.get_sentence_embedding_dimension
         return int(get())
 
     def embed_text(self, texts: list[str], *, query: bool = False) -> np.ndarray:
+        """Normalised text vectors; `query` adds the retrieval instruction bge models expect for searches."""
         if query and "bge" in self.cfg.text_model.lower():   # bge's retrieval instruction for queries
             texts = ["Represent this sentence for searching relevant passages: " + t for t in texts]
         with self._lock:
@@ -68,6 +71,7 @@ class ModelHub:
 
     @property
     def image_dim(self) -> int:
+        """The length of the image model's vectors."""
         model, _ = self._vision()
         return int(model.config.vision_config.hidden_size)
 
@@ -76,6 +80,7 @@ class ModelHub:
         return out if hasattr(out, "norm") else out.pooler_output   # transformers versions differ
 
     def embed_images(self, images: list[Any], batch: int = 32) -> np.ndarray:
+        """Normalised image vectors (SigLIP 2), in batches."""
         model, proc = self._vision()
         out = []
         for i in range(0, len(images), batch):
@@ -86,6 +91,7 @@ class ModelHub:
         return np.concatenate(out).astype(np.float32) if out else np.zeros((0, self.image_dim), np.float32)
 
     def embed_image_queries(self, texts: list[str]) -> np.ndarray:
+        """Vectors for texts in the image space, to find pictures by description."""
         model, proc = self._vision()
         inp = proc(text=texts, padding="max_length", max_length=64, return_tensors="pt").to(self.device)
         with self._lock, self.torch.no_grad():
@@ -136,6 +142,7 @@ class ModelHub:
 
     # ------------------------------------------------------------------ reranker
     def rerank(self, query: str, docs: list[str]) -> np.ndarray:
+        """A relevance score for each document against the query (cross-encoder)."""
         if not docs:
             return np.zeros(0, np.float32)
         with self._lock:
@@ -148,6 +155,7 @@ class ModelHub:
     # ------------------------------------------------------------------ OCR
     @property
     def ocr(self) -> Any:
+        """The OCR engine, loaded on first use."""
         with self._lock:
             if self._ocr is None:
                 from rapidocr_onnxruntime import RapidOCR
@@ -155,6 +163,7 @@ class ModelHub:
             return self._ocr
 
     def read_text(self, image: Any, offset: tuple[int, int] = (0, 0)) -> list[dict[str, Any]]:
+        """The text in an image: each line with its box, shifted by `offset`, run-together words re-split."""
         from atlas.library.layout import respace
         dx, dy = offset
         with self._lock:

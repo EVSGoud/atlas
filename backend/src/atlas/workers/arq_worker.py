@@ -12,6 +12,7 @@ from atlas.core.logging import setup_logging
 
 
 async def startup(ctx: dict[str, Any]) -> None:
+    """Start a worker: logging, and a container with its plugins."""
     settings = get_settings()
     setup_logging(settings.log_level, settings.log_json)
     c = Container(settings, plugins=settings.plugins)
@@ -20,10 +21,13 @@ async def startup(ctx: dict[str, Any]) -> None:
 
 
 async def shutdown(ctx: dict[str, Any]) -> None:
+    """Stop a worker's container."""
     await ctx["c"].shutdown()
 
 
 async def process_job(ctx: dict[str, Any], job: dict[str, Any]) -> None:
+    """Run one job from the queue. A run's job delivered again after a worker died is skipped: the sweep picks the run
+    up from its last save."""
     if "run_id" in job and ctx.get("job_try", 1) > 1:
         return                         # redelivered after a worker died: the sweep picks up from the last save
     try:

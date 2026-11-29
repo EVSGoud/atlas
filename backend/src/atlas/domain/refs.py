@@ -7,6 +7,14 @@ from typing import Any
 REF = re.compile(r"\$\{([a-zA-Z0-9_\-]+)((?:\.[a-zA-Z0-9_\-]+|\[\d+\])*)\}")
 
 
+FILLER = {"none", "null", "n/a", "na", "-", ""}   # what small models write in a field they mean to leave empty
+
+
+def no_loop(foreach: object) -> bool:
+    """`foreach: "none"` is a model saying "don't repeat this step", not a broken reference."""
+    return foreach is None or (isinstance(foreach, str) and foreach.strip().lower().rstrip(".") in FILLER)
+
+
 class RefError(Exception):
     pass
 
@@ -36,6 +44,8 @@ def _walk(obj: Any, path: str, full: str) -> Any:
 
 
 def resolve(value: Any, scope: dict[str, Any]) -> Any:
+    """Fill in ${step.field} references from earlier results. A value that is a whole reference keeps its type; one
+    inside text is written in. RefError if one can't be found."""
     if isinstance(value, str):
         whole = REF.fullmatch(value)
         if whole:  # keep native type for whole-string references

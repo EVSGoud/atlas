@@ -8,7 +8,7 @@ from typing import Literal, Protocol
 
 import httpx
 
-from atlas.services.search.bm25 import tokenize
+from atlas.domain.text import tokenize
 
 Kind = Literal["document", "query"]
 
@@ -20,7 +20,8 @@ class EmbeddingError(Exception):
 class Embedder(Protocol):
     space: str
 
-    async def embed(self, texts: list[str], kind: Kind = "document") -> list[list[float]]: ...
+    async def embed(self, texts: list[str], kind: Kind = "document") -> list[list[float]]:
+        """A vector for each text; `kind` says whether they're documents or a search query."""
 
 
 class HashingEmbedder:
@@ -41,6 +42,8 @@ class HashingEmbedder:
         return feats
 
     async def embed(self, texts: list[str], kind: Kind = "document") -> list[list[float]]:
+        """A vector for each text from hashed words, word pairs and character trigrams: no model needed, but no real
+        meaning either."""
         out = []
         for text in texts:
             v = [0.0] * self.dim
@@ -79,6 +82,7 @@ class OpenAICompatEmbedder(_HttpEmbedder):
     Together, Fireworks, Mistral, Jina, LiteLLM, Azure via a proxy…)."""
 
     async def embed(self, texts: list[str], kind: Kind = "document") -> list[list[float]]:
+        """Vectors from an OpenAI-style embeddings API, in batches."""
         out: list[list[float]] = []
         for i in range(0, len(texts), self.batch):
             data = await self._post({"model": self.model, "input": texts[i:i + self.batch]})
@@ -94,6 +98,7 @@ class VoyageEmbedder(_HttpEmbedder):
                          client=client, provider="voyage")
 
     async def embed(self, texts: list[str], kind: Kind = "document") -> list[list[float]]:
+        """Vectors from Voyage's embeddings API, in batches, marked as documents or a query."""
         out: list[list[float]] = []
         for i in range(0, len(texts), self.batch):
             data = await self._post({"model": self.model, "input": texts[i:i + self.batch], "input_type": kind})
@@ -118,6 +123,7 @@ class LocalEmbedder:
         return self._models[self.model]
 
     async def embed(self, texts: list[str], kind: Kind = "document") -> list[list[float]]:
+        """Vectors from a sentence-transformers model on this computer (loaded on first use)."""
         import asyncio
         if kind == "query" and "bge" in self.model.lower():
             texts = ["Represent this sentence for searching relevant passages: " + t for t in texts]

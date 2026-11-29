@@ -127,7 +127,7 @@ async def world(db_url, tmp_path):
 
 
 def plan_for(capability: str) -> dict:
-    return {"goal": capability, "nodes": [{"id": "n1", "type": "tool", "capability": capability}]}
+    return {"needs": [], "goal": capability, "nodes": [{"id": "n1", "type": "tool", "capability": capability}]}
 
 
 async def chat(c, http, me, capability):
@@ -162,7 +162,7 @@ async def test_sign_in_during_a_run_resumes_it_by_itself(world):
     assert body["status"] == "waiting" and body["pending"]["kind"] == "connect"
     assert body["pending"]["how"] == {"demoapp": "oauth"} and "Sign in to demoapp" in body["pending"]["message"]
     page, _ = await sign_in(http, to_provider, body["pending"]["connect_url"])
-    assert page.status_code == 200 and "Signed in to demoapp" in page.text and "continuing" in page.text
+    assert page.status_code == 200 and "Signed in to Demo" in page.text and "continuing" in page.text   # its name
     done = await until_done(http, me, body["run_id"])
     assert done["status"] == "done", done
     vault = (await http.get("/v1/vault", headers=me["headers"])).json()
@@ -245,7 +245,7 @@ async def test_replayed_callback_and_bad_links_are_refused(world):
     body = await chat(c, http, me, "demoapp whoami")
     _, cb = await sign_in(http, to_provider, body["pending"]["connect_url"])
     replay = await http.get(f"{cb.path}?{cb.query}")
-    assert replay.status_code == 400 and "expired or was already used" in replay.text
+    assert replay.status_code == 400 and "already signed in to" in replay.text         # refused, but not alarming
     t = parse_qs(urlparse(body["pending"]["connect_url"]).query)["t"][0]
     assert "different app" in (await http.get(f"/v1/connect/keyapp?t={t}")).text
     assert "Link expired" in (await http.get(f"/v1/connect/demoapp?t={t[:-4]}abcd")).text

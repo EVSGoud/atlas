@@ -31,6 +31,7 @@ def _render_item(type_, obj, autogen_context):  # keep our VectorType in generat
 
 
 def run_migrations_offline() -> None:
+    """Write the migrations as SQL instead of running them (alembic --sql)."""
     context.configure(url=_url(), target_metadata=target_metadata, literal_binds=True,
                       render_item=_render_item, render_as_batch=True)
     with context.begin_transaction():
@@ -45,6 +46,7 @@ def _do_run(connection) -> None:
 
 
 async def run_migrations_online() -> None:
+    """Run the migrations against the database."""
     engine = create_async_engine(_url())
     async with engine.connect() as connection:
         await connection.run_sync(_do_run)

@@ -10,7 +10,7 @@ from atlas.core.config import Settings
 from atlas.infra.llm.base import ScriptedLLM
 from tests.conftest import signup
 
-PLAN = {"goal": "Tidy up: archive the report, then delete old.txt", "nodes": [
+PLAN = {"needs": [], "goal": "Tidy up: archive the report, then delete old.txt", "nodes": [
     {"id": "n1", "type": "tool", "capability": "create folder", "args": {"path": "Archive"}},
     {"id": "n2", "type": "tool", "capability": "move or rename file", "deps": ["n1"],
      "args": {"src": "report.txt", "dst": "Archive"}},

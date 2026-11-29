@@ -22,9 +22,11 @@ class Cipher:
         self._f = Fernet(key.encode())
 
     def encrypt(self, plaintext: str) -> str:
+        """Encrypt text with the app's key (Fernet)."""
         return self._f.encrypt(plaintext.encode()).decode()
 
     def decrypt(self, token: str) -> str:
+        """Decrypt text encrypted with the app's key; ValueError if the key is wrong."""
         try:
             return self._f.decrypt(token.encode()).decode()
         except InvalidToken as e:
@@ -32,17 +34,20 @@ class Cipher:
 
 
 def mask(secret: str) -> str:
+    """A secret shown safely: its first three and last four characters, or dots for a short one."""
     return "" if not secret else f"{secret[:3]}…{secret[-4:]}" if len(secret) > 10 else "••••"
 
 
 # ---------------------------------------------------------------- passwords
 def hash_password(password: str, salt: bytes | None = None) -> str:
+    """A password hash (scrypt, with a random salt), stored as scrypt$salt$digest."""
     salt = salt or os.urandom(16)
     digest = hashlib.scrypt(password.encode(), salt=salt, n=2 ** 14, r=8, p=1, dklen=32)
     return f"scrypt${salt.hex()}${digest.hex()}"
 
 
 def verify_password(password: str, stored: str) -> bool:
+    """Whether a password matches its stored hash."""
     try:
         _, salt_hex, digest_hex = stored.split("$")
     except ValueError:
@@ -52,6 +57,7 @@ def verify_password(password: str, stored: str) -> bool:
 
 
 def sha256(s: str) -> str:
+    """The SHA-256 of text, in hex (tokens are stored this way, never as they are)."""
     return hashlib.sha256(s.encode()).hexdigest()
 
 

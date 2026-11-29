@@ -5,6 +5,7 @@ ATLAS_MODE=cloud  -> Postgres + pgvector, Redis/arq queue, strict outbound URL c
 """
 from __future__ import annotations
 
+import importlib.util
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
@@ -62,10 +63,20 @@ class Settings(BaseSettings):
     default_llm_model: str = ""
     default_small_llm_model: str = ""
     default_llm_structured_mode: Literal["tools", "json"] = "tools"   # json: for models without tool calling
+    # tool search's embedding model. Local mode uses bge-small on this machine when the `library` extra is installed
+    # (real semantic search, nothing leaves the laptop); otherwise "hashing", which only matches shared words
     default_embedding_provider: Literal["openai_compatible", "voyage", "hashing", "local", ""] = "hashing"
     default_embedding_base_url: str = ""
     default_embedding_api_key: str = ""
     default_embedding_model: str = ""
+    # Ollama: the context window to ask for (Ollama's own default is 4096 tokens, and a longer prompt is cut from
+    # the start without an error), and how long a model stays loaded after a call (reloading takes seconds)
+    ollama_context_tokens: int = 8192
+    ollama_keep_alive: str = "30m"
+    # every Ollama call asks for structured JSON (a plan, a decision, a reply): sample greedily so the same request
+    # gets the same plan, and skip hidden reasoning (qwen3 and similar think by default: many slow tokens per call)
+    ollama_temperature: float = 0.0
+    ollama_think: bool = False
 
     # app connections: when to ask (at the step that needs the app, or for all apps before a run
     # starts), OAuth clients per app ({"gmail": {"client_id": "...", "client_secret": "..."}}; endpoints
@@ -82,8 +93,10 @@ class Settings(BaseSettings):
     nango_secret_key: str = ""
 
     # limits
-    tool_budget: int = 12
-    max_llm_calls_per_run: int = 10
+    tool_budget: int = 25                        # tools in the planner's menu: the most relevant, stable between turns
+    max_llm_calls_per_run: int = 30              # a backstop: loops are caught earlier (services/executor.MAX_STALLED)
+    max_tokens_per_run: int = 150_000            # model tokens in + out per request, as providers report them
+    elicit_wait_s: float = 120.0                 # how long a tool's question to you is held open before the run pauses
     max_tool_calls_per_run: int = 60
     run_timeout_s: float = 600.0                 # working time for a whole run; pauses don't count
     approval_ttl_s: int = 24 * 3600              # a paused run stops if nobody answers within this
@@ -95,6 +108,7 @@ class Settings(BaseSettings):
     library_roots: list[Path] = Field(default_factory=list)   # folders atlas.library indexes (local mode)
     library_process: bool = True                 # index in a separate, low-priority process (false: a thread)
     public_base_url: str = "http://127.0.0.1:8000"   # where browsers reach the API (OAuth callbacks, connect links)
+    mcp_registry_url: str = "https://registry.modelcontextprotocol.io"   # where "Browse servers" looks
     web_url: str = ""                            # the web app, for links in emails (default: public_base_url + /app/)
     web_dir: Path | None = None                  # serve the web UI at /app; local mode finds it by itself
 
@@ -123,6 +137,9 @@ class Settings(BaseSettings):
             self.single_user = self.mode == "local"
         if self.single_user and "plugins" not in self.model_fields_set:
             self.plugins = ["atlas.plugins.laptop", "atlas.plugins.library"]    # the desktop app's own tools
+        if (self.mode == "local" and "default_embedding_provider" not in self.model_fields_set
+                and importlib.util.find_spec("sentence_transformers") is not None):
+            self.default_embedding_provider = "local"                          # bge-small, already used by the library
         if self.require_email_verification is None:
             self.require_email_verification = self.mode == "cloud"
         if self.mode == "cloud":
@@ -144,10 +161,12 @@ class Settings(BaseSettings):
 
     @property
     def secure_cookies(self) -> bool:
+        """Whether cookies are marked Secure (the public address is https)."""
         return self.public_base_url.startswith("https://")
 
     @property
     def is_postgres(self) -> bool:
+        """Whether the database is Postgres (cloud) rather than SQLite (local)."""
         return self.database_url.startswith("postgresql")
 
 
@@ -206,6 +225,7 @@ class _Keychain:
         self.account = account
 
     def get(self) -> str | None:
+        """The key from the OS keychain, or None if there's no keychain or nothing stored."""
         try:
             import keyring
             return keyring.get_password(self.SERVICE, self.account)
@@ -213,6 +233,7 @@ class _Keychain:
             return None
 
     def put(self, value: str) -> bool:
+        """Store the key in the OS keychain; whether it's really there afterwards."""
         try:
             import keyring
             keyring.set_password(self.SERVICE, self.account, value)
@@ -225,4 +246,5 @@ class _Keychain:
 
 @lru_cache
 def get_settings() -> Settings:
+    """The settings, read once from the environment and .env."""
     return Settings()

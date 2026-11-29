@@ -46,11 +46,13 @@ class IndexProcess:
 
     # ------------------------------------------------------------ controls (the same as IndexRunner's)
     def start(self) -> None:
+        """Start the indexing process, and the thread that restarts it if it dies."""
         self._spawn()
         self._thread = threading.Thread(target=self._supervise, name="library-supervisor", daemon=True)
         self._thread.start()
 
     def stop(self, timeout: float = 10.0) -> None:
+        """Stop the indexing process, waiting up to `timeout` seconds."""
         self._stopping.set()
         self._send("stop")
         if self._proc is not None:
@@ -61,28 +63,34 @@ class IndexProcess:
             self._thread.join(timeout)
 
     def scan(self) -> None:
+        """Ask the process for a scan."""
         self.on_state({"scan_pending": True})
         self._send("scan")
 
     def remove(self, root: Path) -> None:
+        """Ask the process to remove everything under a folder."""
         self._send("remove", str(root))
 
     def pause(self) -> None:
+        """Pause indexing."""
         self._paused = True
         self.on_state({"paused": True})
         self._send("pause")
 
     def resume(self) -> None:
+        """Carry on indexing."""
         self._paused = False
         self.on_state({"paused": False})
         self._send("resume")
 
     def cancel(self) -> None:
+        """Stop the current scan."""
         self._paused = False
         self.on_state({"scan_pending": False, "paused": False})
         self._send("cancel")
 
     def touch(self, path: Path) -> None:
+        """Tell the process a file changed."""
         self._send("touch", str(path))
 
     def reload(self) -> None:
@@ -91,13 +99,16 @@ class IndexProcess:
 
     @property
     def running(self) -> bool:
+        """Whether the process has been started."""
         return self._thread is not None
 
     @property
     def paused(self) -> bool:
+        """Whether indexing is paused."""
         return self._paused
 
     def snapshot(self) -> dict[str, Any]:
+        """The job's progress as the process last reported it, showing a pause or resume at once."""
         out = dict(self._progress)
         if self._paused and out.get("state") in ("indexing", "idle", "planning"):
             out["state"] = "paused"            # at once, before the child's next report
@@ -181,6 +192,8 @@ def _below_normal() -> None:
 
 
 def run_child(data_dir: str, engine: str, commands: Any, events: Any) -> None:
+    """The indexing process itself: runs the indexing thread and answers commands from the app, pausing on battery when
+    asked to."""
     from atlas.infra.system import on_battery
     from atlas.library.folders import FolderStore
     from atlas.library.jobs import IndexRunner

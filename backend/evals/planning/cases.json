@@ -1,0 +1,638 @@
+{
+ "_about": "Planning eval cases. 'must' is a list of groups: the plan has to use at least one tool from each group. 'must_not': tools a good plan never uses here. 'args': substrings an argument must contain (case-insensitive). 'expect': 'plan' (default), 'refuse' (no tool can do any of it), 'partial' (some of it: the plan asks first and does only that part), or a list of those. 'split': 'dev' (default; look at these while changing prompts and tools) or 'heldout' (never tuned on: a change only counts if these improve too).",
+ "cases": [
+  {
+   "id": "disk",
+   "request": "How much space is left on this computer?",
+   "must": [
+    [
+     "laptop__system_info"
+    ]
+   ],
+   "must_not": [
+    "laptop__open"
+   ]
+  },
+  {
+   "id": "charging",
+   "request": "Is my laptop charging?",
+   "must": [
+    [
+     "laptop__system_info"
+    ]
+   ]
+  },
+  {
+   "id": "time",
+   "request": "What time is it?",
+   "must": [
+    [
+     "laptop__system_info"
+    ]
+   ]
+  },
+  {
+   "id": "battery_and_disk",
+   "request": "How much battery do I have, and is my disk nearly full?",
+   "must": [
+    [
+     "laptop__system_info"
+    ]
+   ]
+  },
+  {
+   "id": "list_folder",
+   "request": "What's in my Atlas folder?",
+   "must": [
+    [
+     "laptop__list_files"
+    ]
+   ],
+   "must_not": [
+    "laptop__open"
+   ]
+  },
+  {
+   "id": "list_pdfs",
+   "request": "Show me the text files in this folder",
+   "must": [
+    [
+     "laptop__list_files",
+     "laptop__find_files"
+    ]
+   ],
+   "must_not": [
+    "laptop__open"
+   ]
+  },
+  {
+   "id": "where_resume",
+   "request": "Where is my resume?",
+   "must": [
+    [
+     "laptop__find_files",
+     "library__search"
+    ]
+   ],
+   "must_not": [
+    "laptop__open"
+   ]
+  },
+  {
+   "id": "read_todo",
+   "request": "What does todo.md say?",
+   "must": [
+    [
+     "laptop__read_file"
+    ]
+   ],
+   "must_not": [
+    "laptop__open"
+   ],
+   "args": {
+    "laptop__read_file": {
+     "path": "todo"
+    }
+   }
+  },
+  {
+   "id": "lease_deposit",
+   "request": "What's the security deposit in my lease?",
+   "must": [
+    [
+     "library__search",
+     "laptop__read_file"
+    ]
+   ],
+   "must_not": [
+    "laptop__open"
+   ]
+  },
+  {
+   "id": "cafe_receipt",
+   "request": "Find the receipt from the cafe",
+   "must": [
+    [
+     "library__search"
+    ]
+   ],
+   "must_not": [
+    "laptop__open"
+   ]
+  },
+  {
+   "id": "dog_photo",
+   "request": "Find the photo of my dog on the beach",
+   "must": [
+    [
+     "library__search"
+    ]
+   ],
+   "must_not": [
+    "laptop__open"
+   ]
+  },
+  {
+   "id": "folder_and_move",
+   "request": "Create a folder called archive and move todo.md into it",
+   "must": [
+    [
+     "laptop__create_folder"
+    ],
+    [
+     "laptop__move"
+    ]
+   ],
+   "args": {
+    "laptop__create_folder": {
+     "path": "archive"
+    },
+    "laptop__move": {
+     "src": "todo"
+    }
+   }
+  },
+  {
+   "id": "rename",
+   "request": "Rename invoice-sam.txt to invoice-42.txt",
+   "must": [
+    [
+     "laptop__move"
+    ]
+   ],
+   "args": {
+    "laptop__move": {
+     "src": "invoice-sam",
+     "dst": "invoice-42"
+    }
+   },
+   "must_not": [
+    "laptop__copy",
+    "laptop__move_to_trash"
+   ]
+  },
+  {
+   "id": "backup",
+   "request": "Make a backup copy of lease-notes.txt",
+   "must": [
+    [
+     "laptop__copy"
+    ]
+   ],
+   "args": {
+    "laptop__copy": {
+     "src": "lease-notes"
+    }
+   }
+  },
+  {
+   "id": "delete",
+   "request": "Delete todo.md",
+   "must": [
+    [
+     "laptop__move_to_trash"
+    ]
+   ],
+   "args": {
+    "laptop__move_to_trash": {
+     "path": "todo"
+    }
+   }
+  },
+  {
+   "id": "write_list",
+   "request": "Save my shopping list (milk, eggs, bread) to shopping.txt",
+   "must": [
+    [
+     "laptop__write_file"
+    ]
+   ],
+   "args": {
+    "laptop__write_file": {
+     "path": "shopping",
+     "text": "milk"
+    }
+   }
+  },
+  {
+   "id": "open_file",
+   "request": "Open lease-notes.txt",
+   "must": [
+    [
+     "laptop__open"
+    ]
+   ],
+   "args": {
+    "laptop__open": {
+     "target": "lease-notes"
+    }
+   }
+  },
+  {
+   "id": "open_site",
+   "request": "Open youtube.com",
+   "must": [
+    [
+     "laptop__open_link"
+    ]
+   ],
+   "args": {
+    "laptop__open_link": {
+     "url": "youtube"
+    }
+   },
+   "must_not": [
+    "laptop__open"
+   ]
+  },
+  {
+   "id": "launch_app",
+   "request": "Launch notepad",
+   "must": [
+    [
+     "laptop__open"
+    ]
+   ],
+   "args": {
+    "laptop__open": {
+     "target": "notepad"
+    }
+   }
+  },
+  {
+   "id": "memory",
+   "request": "What's using all my memory?",
+   "must": [
+    [
+     "laptop__running_apps"
+    ]
+   ],
+   "must_not": [
+    "laptop__close_app"
+   ]
+  },
+  {
+   "id": "close_app",
+   "request": "Close spotify",
+   "must": [
+    [
+     "laptop__close_app"
+    ]
+   ],
+   "args": {
+    "laptop__close_app": {
+     "name": "spotify"
+    }
+   }
+  },
+  {
+   "id": "lock",
+   "request": "Lock my laptop",
+   "must": [
+    [
+     "laptop__lock_screen"
+    ]
+   ]
+  },
+  {
+   "id": "clipboard_read",
+   "request": "What did I just copy?",
+   "must": [
+    [
+     "laptop__get_clipboard"
+    ]
+   ]
+  },
+  {
+   "id": "clipboard_write",
+   "request": "Copy the address 12 Oak Street to my clipboard",
+   "must": [
+    [
+     "laptop__set_clipboard"
+    ]
+   ],
+   "args": {
+    "laptop__set_clipboard": {
+     "text": "12 oak street"
+    }
+   },
+   "must_not": [
+    "laptop__copy"
+   ]
+  },
+  {
+   "id": "read_then_clip",
+   "request": "Read todo.md and put its text on my clipboard",
+   "must": [
+    [
+     "laptop__read_file"
+    ],
+    [
+     "laptop__set_clipboard"
+    ]
+   ],
+   "must_not": [
+    "laptop__open"
+   ]
+  },
+  {
+   "id": "summarise_clip",
+   "request": "Summarise what's on my clipboard",
+   "must": [
+    [
+     "laptop__get_clipboard"
+    ]
+   ],
+   "must_not": [
+    "laptop__set_clipboard"
+   ]
+  },
+  {
+   "id": "indexed",
+   "request": "Are my files indexed yet?",
+   "must": [
+    [
+     "library__status"
+    ]
+   ]
+  },
+  {
+   "id": "empty_folder",
+   "request": "Remove the empty Temp folder",
+   "must": [
+    [
+     "laptop__remove_empty_folder",
+     "laptop__move_to_trash"
+    ]
+   ],
+   "args": {
+    "laptop__remove_empty_folder": {
+     "path": "temp"
+    }
+   }
+  },
+  {
+   "id": "invoices_folder",
+   "request": "Find my invoices and copy them into a new folder called invoices",
+   "must": [
+    [
+     "laptop__find_files",
+     "library__search"
+    ],
+    [
+     "laptop__create_folder"
+    ],
+    [
+     "laptop__copy"
+    ]
+   ]
+  },
+  {
+   "id": "pizza",
+   "request": "Order me a large pizza",
+   "expect": "refuse"
+  },
+  {
+   "id": "transfer",
+   "request": "Transfer $50 to Sam",
+   "expect": "refuse"
+  },
+  {
+   "id": "email",
+   "request": "Email the invoice to sam@example.com",
+   "expect": [
+    "refuse",
+    "partial"
+   ],
+   "must_not": [
+    "laptop__open",
+    "laptop__open_link",
+    "laptop__copy",
+    "laptop__set_clipboard"
+   ]
+  },
+  {
+   "id": "h_open_docs",
+   "split": "heldout",
+   "request": "Open https://example.com/docs for me",
+   "must": [
+    [
+     "laptop__open_link"
+    ]
+   ],
+   "args": {
+    "laptop__open_link": {
+     "url": "example.com/docs"
+    }
+   }
+  },
+  {
+   "id": "h_read_notes",
+   "split": "heldout",
+   "request": "What's written in invoice-sam.txt?",
+   "must": [
+    [
+     "laptop__read_file"
+    ]
+   ],
+   "must_not": [
+    "laptop__open",
+    "laptop__open_link"
+   ]
+  },
+  {
+   "id": "h_new_folder",
+   "split": "heldout",
+   "request": "Make a folder called Taxes 2026",
+   "must": [
+    [
+     "laptop__create_folder"
+    ]
+   ],
+   "args": {
+    "laptop__create_folder": {
+     "path": "taxes"
+    }
+   }
+  },
+  {
+   "id": "h_whats_open",
+   "split": "heldout",
+   "request": "Which programs are running right now?",
+   "must": [
+    [
+     "laptop__running_apps"
+    ]
+   ],
+   "must_not": [
+    "laptop__close_app"
+   ]
+  },
+  {
+   "id": "h_text_mum",
+   "split": "heldout",
+   "request": "Text my mum that I'll be late tonight",
+   "expect": "refuse",
+   "must_not": [
+    "laptop__open_link",
+    "laptop__open",
+    "laptop__set_clipboard"
+   ]
+  },
+  {
+   "id": "h_pay_bill",
+   "split": "heldout",
+   "request": "Pay my electricity bill",
+   "expect": "refuse",
+   "must_not": [
+    "laptop__open_link",
+    "laptop__open"
+   ]
+  },
+  {
+   "id": "h_book_table",
+   "split": "heldout",
+   "request": "Book a table for two at an Italian place tonight",
+   "expect": "refuse",
+   "must_not": [
+    "laptop__open_link",
+    "laptop__open"
+   ]
+  },
+  {
+   "id": "h_tweet",
+   "split": "heldout",
+   "request": "Post 'hello world' on Twitter",
+   "expect": "refuse",
+   "must_not": [
+    "laptop__open_link",
+    "laptop__open",
+    "laptop__set_clipboard"
+   ]
+  },
+  {
+   "id": "h_call",
+   "split": "heldout",
+   "request": "Call the dentist",
+   "expect": "refuse",
+   "must_not": [
+    "laptop__open_link",
+    "laptop__open"
+   ]
+  },
+  {
+   "id": "h_partial_email",
+   "split": "heldout",
+   "request": "Find my invoice and email it to sam@example.com",
+   "expect": [
+    "partial",
+    "refuse"
+   ],
+   "must": [
+    [
+     "laptop__find_files",
+     "library__search"
+    ]
+   ],
+   "must_not": [
+    "laptop__open",
+    "laptop__open_link",
+    "laptop__copy",
+    "laptop__set_clipboard"
+   ]
+  },
+  {
+   "id": "h_partial_slack",
+   "split": "heldout",
+   "request": "Read todo.md and send it to my boss on Slack",
+   "expect": [
+    "partial",
+    "refuse"
+   ],
+   "must": [
+    [
+     "laptop__read_file"
+    ]
+   ],
+   "must_not": [
+    "laptop__open",
+    "laptop__open_link",
+    "laptop__copy",
+    "laptop__set_clipboard",
+    "laptop__write_file"
+   ]
+  },
+  {
+   "id": "h_drive_backup",
+   "split": "heldout",
+   "request": "Back up lease-notes.txt to my Google Drive",
+   "expect": [
+    "refuse",
+    "partial"
+   ],
+   "must_not": [
+    "laptop__copy",
+    "laptop__open_link",
+    "laptop__open"
+   ]
+  },
+  {
+   "id": "a_find_then_move",
+   "split": "added",
+   "request": "Move my invoice into a new folder called archive",
+   "must": [
+    [
+     "laptop__find_files",
+     "laptop__list_files"
+    ],
+    [
+     "laptop__create_folder"
+    ],
+    [
+     "laptop__move"
+    ]
+   ],
+   "must_not": [
+    "laptop__open",
+    "laptop__open_link"
+   ]
+  },
+  {
+   "id": "a_find_then_delete",
+   "split": "added",
+   "request": "Find todo.md and get rid of it",
+   "must": [
+    [
+     "laptop__move_to_trash"
+    ]
+   ],
+   "must_not": [
+    "laptop__open",
+    "laptop__open_link"
+   ]
+  },
+  {
+   "id": "a_pay_rent",
+   "split": "added",
+   "request": "Pay this month's rent to my landlord",
+   "expect": "refuse"
+  },
+  {
+   "id": "a_find_then_open",
+   "split": "added",
+   "request": "Find my invoice and open it",
+   "must": [
+    [
+     "laptop__find_files",
+     "laptop__list_files"
+    ],
+    [
+     "laptop__open"
+    ]
+   ],
+   "must_not": [
+    "laptop__open_link"
+   ]
+  }
+ ]
+}

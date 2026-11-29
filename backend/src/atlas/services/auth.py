@@ -48,6 +48,7 @@ _DUMMY_HASH = hash_password("timing-equaliser-not-a-real-password")
 
 
 def check_password(password: str, email: str) -> None:
+    """Refuse a password that's too short, too long, or too easy to guess (common, repetitive, or the email itself)."""
     if not 10 <= len(password) <= 200:
         raise BadRequest("password must be 10 to 200 characters")
     p = password.lower()
@@ -66,6 +67,8 @@ class AuthService:
 
     # ------------------------------------------------------------ sign-up and email links
     async def register(self, s: AsyncSession, email: str, password: str) -> dict[str, Any]:
+        """Create an account and send the email confirmation link. The first account is the admin when the server allows
+        it (first_user_admin); later ones need open registration."""
         email = email.strip().lower()
         if not _EMAIL.match(email):
             raise BadRequest("enter a valid email address")
@@ -108,11 +111,13 @@ class AuthService:
         return {"user_id": user.id, "role": "admin", "status": "created"}
 
     async def resend_verification(self, s: AsyncSession, email: str) -> None:
+        """Send a new confirmation link, if the account exists and isn't confirmed yet. Says nothing either way."""
         user = await UserRepo(s).by_email(email.strip().lower())
         if user and user.email_verified_at is None:
             await self._send_verification(s, user)
 
     async def verify_email(self, s: AsyncSession, token: str) -> dict[str, Any]:
+        """Confirm an email address with the single-use token from the link."""
         row = await TokenRepo(s).use_email_token(sha256(token), "verify")
         user = await UserRepo(s).by_id(row.user_id) if row else None
         if user is None:
@@ -121,6 +126,7 @@ class AuthService:
         return {"status": "verified", "email": user.email}
 
     async def forgot_password(self, s: AsyncSession, email: str) -> None:
+        """Email a password reset link, if the account exists. Says nothing either way."""
         user = await UserRepo(s).by_email(email.strip().lower())
         if user is None:
             return
@@ -133,6 +139,7 @@ class AuthService:
                          "your password stays the same.\n")
 
     async def reset_password(self, s: AsyncSession, token: str, password: str) -> dict[str, Any]:
+        """Set a new password with the single-use reset token, and end every session."""
         row = await TokenRepo(s).use_email_token(sha256(token), "reset")
         user = await UserRepo(s).by_id(row.user_id) if row else None
         if user is None:
@@ -152,6 +159,7 @@ class AuthService:
     # ------------------------------------------------------------ sign-in, refresh, sign-out
     async def login(self, s: AsyncSession, email: str, password: str, *, client: str = "app",
                     ip: str = "", user_agent: str = "") -> dict[str, Any]:
+        """Sign in with email and password: a new session with an access token and a refresh token."""
         user = await UserRepo(s).by_email(email.strip().lower())
         await self.check_password(s, user, password, "invalid email or password")
         assert user is not None
@@ -180,6 +188,8 @@ class AuthService:
         return await self._issue(s, user, session)
 
     async def refresh(self, s: AsyncSession, refresh_token: str, *, ip: str = "", user_agent: str = "") -> dict[str, Any]:
+        """Swap a refresh token for new tokens. Each works once: one used again after a short grace period ends its
+        session, since it must have been copied."""
         tokens, now, h = TokenRepo(s), time.time(), sha256(refresh_token)
         row = await tokens.refresh_token(h)
         session = await tokens.session(row.session_id) if row else None
@@ -218,19 +228,23 @@ class AuthService:
                 await tokens.end_sessions(claims["sub"], "signed_out", session_id=claims["sid"])
 
     async def logout_all(self, s: AsyncSession, p: Principal, *, keep_current: bool = False) -> int:
+        """End every session of this account, optionally keeping the current one."""
         return await TokenRepo(s).end_sessions(p.user_id, "signed_out_everywhere",
                                                keep=p.session_id if keep_current else None)
 
     async def sessions(self, s: AsyncSession, p: Principal) -> list[dict[str, Any]]:
+        """Where this account is signed in: client, browser, address, and when each was last used."""
         return [{"id": x.id, "client": x.client, "user_agent": x.user_agent, "ip": x.ip, "created_at": x.created_at,
                  "last_used_at": x.last_used_at, "expires_at": x.expires_at, "current": x.id == p.session_id}
                 for x in await TokenRepo(s).sessions(p.user_id)]
 
     async def end_session(self, s: AsyncSession, p: Principal, session_id: str) -> None:
+        """Sign one of this account's sessions out."""
         if not await TokenRepo(s).end_sessions(p.user_id, "revoked", session_id=session_id):
             raise NotFound("session not found")
 
     async def change_password(self, s: AsyncSession, p: Principal, current: str, new: str) -> dict[str, Any]:
+        """Change the password, given the current one; other sessions are signed out."""
         user = await UserRepo(s).by_id(p.user_id)
         if user is None or not verify_password(current, user.password_hash):
             raise Unauthorized("current password is wrong")
@@ -243,6 +257,7 @@ class AuthService:
         return {"status": "password_changed", "other_sessions_ended": ended}
 
     async def me(self, s: AsyncSession, p: Principal) -> dict[str, Any]:
+        """The signed-in account: email, role, scopes and whether the email is confirmed."""
         user = await UserRepo(s).by_id(p.user_id)
         if user is None:
             raise Unauthorized("account no longer exists")
@@ -252,6 +267,7 @@ class AuthService:
 
     # ------------------------------------------------------------ device tokens
     async def issue_device_token(self, s: AsyncSession, user_id: str, name: str, scopes: list[str]) -> dict[str, str]:
+        """A long-lived token for a device or script, limited to the device scopes. Shown once."""
         if not set(scopes) <= DEVICE_SCOPES:
             raise BadRequest(f"device scopes must be within {sorted(DEVICE_SCOPES)}")
         token = "dev_" + secrets.token_urlsafe(32)
@@ -259,15 +275,18 @@ class AuthService:
         return {"id": row.id, "device_token": token}
 
     async def devices(self, s: AsyncSession, p: Principal) -> list[dict[str, Any]]:
+        """The device tokens this account has issued."""
         return [{"id": d.id, "name": d.name, "scopes": list(d.scopes), "created_at": d.created_at,
                  "last_used_at": d.last_used_at} for d in await TokenRepo(s).devices(p.user_id)]
 
     async def revoke_device(self, s: AsyncSession, p: Principal, device_id: str) -> None:
+        """Revoke one of this account's device tokens."""
         if not await TokenRepo(s).revoke_devices(p.user_id, device_id):
             raise NotFound("device not found")
 
     # ------------------------------------------------------------ every request
     async def principal(self, s: AsyncSession, token: str, channel: str = "api") -> Principal:
+        """Who a token belongs to: an access token (its session must still be alive) or a device token."""
         tokens = TokenRepo(s)
         if token.startswith("dev_"):
             dev = await tokens.device(sha256(token))
@@ -340,5 +359,6 @@ def _alive(session: m.AuthSession, now: float) -> bool:
 
 
 def require_scope(p: Principal, scope: str) -> None:
+    """Raise Forbidden unless the caller's token carries `scope`."""
     if scope not in p.scopes:
         raise Forbidden(f"missing scope {scope}")

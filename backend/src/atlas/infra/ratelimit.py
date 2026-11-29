@@ -25,6 +25,7 @@ class RateLimiter:
         return per_min / 60.0, burst
 
     async def check(self, key: str, bucket: str) -> None:
+        """Use one request from the key's bucket; RateLimited if it's empty."""
         rate, burst = self._rate(bucket)
         now = time.time()
         tokens, last = self.state.get((key, bucket), (float(burst), now))
@@ -61,6 +62,7 @@ class RedisRateLimiter(RateLimiter):
         self._script = self.redis.register_script(_BUCKET)
 
     async def check(self, key: str, bucket: str) -> None:
+        """Use one request from the key's bucket in Redis, shared by every API replica; RateLimited if it's empty."""
         rate, burst = self._rate(bucket)
         try:
             ok = await self._script(keys=[f"atlas:rl:{bucket}:{key}"], args=[rate, burst, math.ceil(burst / rate) + 1])
@@ -71,4 +73,5 @@ class RedisRateLimiter(RateLimiter):
             raise RateLimited("too many requests, try again shortly")
 
     async def close(self) -> None:
+        """Close the Redis connection."""
         await self.redis.aclose()

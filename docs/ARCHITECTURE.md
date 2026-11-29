@@ -1,18 +1,25 @@
 # Architecture
 
+For a reviewer's walk-through of the whole system (database, every prompt and what goes into it, planning and execution logic, known gaps), see [SYSTEM_REVIEW.md](SYSTEM_REVIEW.md).
+
 Atlas is an assistant that plans before it acts. It runs as one person's desktop app (the default) or as a multi-user server. Each user brings their own models, connects their own apps and tools, and gets requests planned as a DAG, executed with checks before and after every step, and rolled back when needed.
 
 ## Layers
 
 ```
-api/        HTTP (FastAPI, versioned /v1 routers). Auth, validation, rate limits. No business logic.
-services/   Use cases: assistant (chat/approve/answer/undo), planner, executor, catalog, onboarding,
-            models (BYO LLM), connections, policies, auth, desktop (single-user mode),
-            search (router + tool index).
-domain/     Pure logic, no I/O: models, policy engine, plan validator, ${ref} resolution,
-            session tool cache, saga journal, guardrails.
-infra/      Adapters to the outside: database (SQLAlchemy + Alembic), tool adapters (native, HTTP, MCP),
-            LLM providers, embedding providers, job queue.
+api/        HTTP (FastAPI, versioned /v1 routers). Auth, validation, rate limits. No business logic:
+            a route reads the request and calls one service.
+services/   Use cases: assistant (chat/approve/answer/undo), planner, catalog, onboarding, servers (MCP
+            servers, the registry, sign-in), mcp_auth, oauth, models (BYO LLM), connections, policies,
+            chats, auth, desktop (single-user mode), setup, search (router + tool index).
+            run/ is the executor, one file per part (engine, steps, calls, questions, approvals,
+            checkpoints, judgment, finish, plus state, limits and helpers).
+domain/     Pure logic, no I/O: models, policy engine, plan validator and data-flow checks, ${ref}
+            resolution, session tool cache, saga journal, elicitation (a tool's questions), guardrails.
+infra/      Adapters to the outside: database (SQLAlchemy + Alembic; repositories/ one file per area),
+            tool adapters (native, HTTP, MCP remote and local programs), LLM providers, embedding
+            providers, job queue.
+core/       Settings, errors, logging, secret redaction, encryption. Imports nothing else from Atlas.
 library/    The local file library: extraction, models, store, search; folders.py (rules), jobs.py
             (the background indexing thread) and manager.py (what the app and tools use).
 plugins/    Built-in tools that need this computer: laptop, library (local mode only).
@@ -94,15 +101,46 @@ Resolution per role: the user's default profile → the server default from sett
 
 **Binding.** The planner names capabilities; the router binds each to a tool (an exact capability match wins, otherwise semantic search).
 
-**Session cache.** Per session: pinned + warm (recently used, scored on recency/frequency/success with hysteresis) + fresh (router hits), within a fixed budget (`ATLAS_TOOL_BUDGET`, default 12). It decides which capabilities the planner sees, and is persisted in `sessions`.
+**Session cache.** Per session: pinned + warm (recently used, scored on recency/frequency/success with hysteresis) + fresh (router hits), within a fixed budget (`ATLAS_TOOL_BUDGET`, default 25). It decides which capabilities the planner sees, and is persisted in `sessions`.
 
 ## Planning and execution
 
-- **Scope expansion:** the planner starts from the session's small menu. When it reports a gap (`missing: [{need, why}]`), or names a capability whose best tool isn't on the menu, the router searches the whole registry for each gap. The hits join the menu and the planner gets one more turn. A gap that survives becomes an `out_of_scope` run with an honest answer: the closest things Atlas can do, and any matching tools the user's policy turns off. A capability never binds to a nearest-but-unrelated tool.
-- **Plan → bind → validate:** cycles, references, unknown tools, permissions, saga order (irreversible steps after reversible ones), approval before sends and deletes. One self-correction round.
+- **Needs first:** before writing any step, the model lists `needs`: each result the user wants, in their words, and the menu tool that produces it, `judgment`, or `none`. A tool that only gets part of the way (a `mailto:` link for "email it") counts as `none`. This is the only place gaps come from, and a `none` is trusted even when a step looks related, because that step is usually the bent tool. An outcome given a tool that no step uses goes back to the model for a fix.
+- **Scope expansion:** the planner starts from the session's small menu. For each `none` outcome, and each step naming a capability whose best tool isn't on the menu, the router searches the whole registry. The hits join the menu and the planner gets one more turn. A gap that survives either ends the run with an honest answer (the closest things Atlas can do, and any matching tools the user's policy turns off) or, when the rest can be done, becomes an approval that says what can't be done and asks whether to do the rest. A capability never binds to a nearest-but-unrelated tool.
+- **What the run's reasoning may do.** The planner never sees tool output. Everything that does (judgment steps, the checkpoint, a replan, the answer) is held to more:
+  - **What it writes counts as outside data.** A step a checkpoint rewrote, or one a patch or replan added, goes through the outbound check like data from an earlier step, and a write on this computer it changed asks first ("Atlas changed this step after reading earlier results"). A fixed-up read inside the one app that supplied the data stays exempt.
+  - **A change to the plan uses the run's own tools plus the registry's best few for what's needed now** (a patch for one item stays with the run's own). New steps that make changes in an app the plan didn't touch, or do something riskier, wait behind an approval code adds; a read joins without one, and is asked about when it runs if it would carry data elsewhere. Tools a change brings in join the run's menu.
+  - **One format for writing steps.** The rethink, and a reasoning step whose model can read 40,000+ characters, are shown the tools written the way the planner saw its menu (names, what, arguments, what each returns), so steps they write have the right arguments. When a decision says "replan" without writing the steps, they're written by the planner's own prompt with the run so far added to it, not by a prompt of its own: there's one planning prompt to tune.
+  - **Changes to the plan take turns** (`run.plan_lock`): parallel steps that each want a change don't overwrite each other.
+  - **Its input is fenced, redacted and fitted:** every piece of tool data goes through `for_model`, and the pieces share what the model can read (`prompt_chars`, from the model's context window). A prompt that would still overflow a local model is refused, not silently cut.
+  - **Its reply is checked** (`infra/llm/outputs.py`): each role has a Pydantic model, each rethink action must bring what it needs (a retry its arguments, a pick its index, a plan edit 1–12 known operations), small slips are fixed, and a wrong reply gets one corrected try before the step falls back to something safe.
+  - **Its questions are cleaned** before they reach the user, like any outside text.
+  - **What's limited is going in circles, not trying.** It's told, and the decision doesn't run, when it repeats a decision, retries with arguments that just failed, or changes the plan back to a shape already tried. A step that has had 4 rethinks without anything it waits on getting done in between (warned on the 4th) is dropped with a note, and the rest of the run carries on; success in an unrelated branch doesn't buy it more tries. The model can also `stop` the run itself. Backstops: 5 rethinks per step, 8 changes to the plan, and the run's budget of model and tool calls (30 and 60, planning included). One model call is always kept for the final answer.
+  - **The plain part of what it reads is fitted** (`_view` with a budget): fewer notes and tries, finished steps folded into a count, so it can't crowd out the data or push a small model's prompt past what it can read.
+  - **Whether a value is real is the tool's to check** as it acts (the file exists, the customer is in the CRM), and its "can't, because…" comes back to the rethink. Atlas checks shape and declared formats before the call; sends, deletes and opens show the exact values to the user first.
+- **The data flow is type-checked before the plan runs** (`domain/dataflow.py`). Each `${step.path}` is followed through the declared output of the step it points at: the field has to exist, `[0]` needs a list, and the value has to fit where it's used (allowing the coercions the call itself makes, such as a number into text). `foreach` must be a single reference to a list. Literal arguments get the call's own type check. Judgment steps declare typed results (`returns: ["path:string"]`). Tools imported from MCP or OpenAPI are trusted here, since their schemas are often incomplete, and checked when their result arrives.
+- **Results are checked against what the tool declared:** in full (every type, at every depth) for built-in and registered tools, with empty values and extra fields allowed; top level only for imported ones. A mismatch goes to the checkpoint with the exact problem. A judgment's result is checked against its declared fields, with one corrected try.
+- **A step that would change more than 3 things at once** (a `foreach` over files, say) shows every call first, with a yes or no for each.
+- **"Allow for this chat" covers the tool and where it goes:** the arguments its contract names in `destination_args`, or else the usual recipient, address and path names. Allowing an email to Sam doesn't allow one to anyone else. A call with none of them is matched whole, so allowing it allows exactly that call again.
+- **MCP servers get the same rules:** their address is checked at every call, and answers over 5 MB are refused.
+- **HTTP tools are checked at every request and every redirect,** at the moment they're made, so an address that was public at registration can't be pointed somewhere private later. A credential never follows a redirect to another host, and answers over 5 MB are refused.
+- **Large results are stored once** (`run_results`), by reference from the run's snapshot, instead of being rewritten and re-encrypted at every save.
+- **Every run can be drawn as a graph** (`GET /v1/runs/{id}/flow`, `services/flow.py`, `js/views/flow.js`): its steps in the order they can run, each arrow labelled with the fields that pass along it, and for each step its exact arguments and result (from the audit trail, shaped and redacted), its items, timings and every decision made about it.
+- **A failed run says so in plain words.** The internal reason stays in the run's notes and audit trail.
+- **Done means the outcomes came true.** The plan's `needs` say what the user asked for; at the end each is met when a step of its tool finished. All met is Done, some is Partly done, none is Failed (unless the user chose to skip).
+- **Never possible:** `out_of_scope` is for things no software should do (moving money, physical actions). Small models sometimes say it about ordinary things ("what time is it?"), so it still gets one look with a bigger menu; if that confirms it, the reply says "I can't do this", not "not yet".
+- **Plan → bind → validate:** the plan is a graph of `tool` and `judgment` steps. `deps` lists what must finish first, and a step that uses `${other.field}` waits for `other` anyway, so independent steps run at the same time and a step after two others waits for both. Checks: cycles, references only to earlier steps, unknown tools, arguments against each tool's inputs, permissions, saga order (irreversible steps after reversible ones). One self-correction round. The model plans only the work: approvals and failures are the run's job, so the prompt doesn't coach it on either.
 - **Execute** in parallel waves, with `foreach` fan-out into branches.
 - **Preemptive checks:** all missing app connections are requested up front, before any work; arguments, policy and budget are checked before each call.
-- **Reactive ladder:** transient retry → pre-planned contingency (no LLM) → scoped repair, where the LLM chooses one action limited to its branch (retry, swap tool, patch the subtree and rejoin the plan, skip) → ask the user.
+- **Approvals happen when a call is about to run,** from the tool's own registry entry: its risk (send and destructive ask, financial is refused), "always ask" tools (opening files and links), data carried to another app, or a call a crash may have interrupted. The exact call is shown. Calls that are ready together come as one approval with a yes or no for each. The plan never contains approval steps; the one exception is "I can't do X, do the rest?", which code adds, not the model.
+- **Judgment steps decide.** A reasoning step gets a brief from the planner (what to decide, `criteria` for how to judge, `ask_if` for when only the user can) and the whole run (below). It returns `result` (data for later steps, the fields named in its `returns`) and `next`: continue, skip some later steps, replan the rest (with `edits` or `nodes` when it was shown the tools), ask the user, or `look_up` a missing fact with one of the run's read-only tools (at most twice) and decide again. It can't change its own step. An answer goes back to the same step, which reasons with it.
+- **The reply** is what the run's code knows plus, usually, a model's words. A run that only did actions (not reads, where the result is the answer), with nothing skipped, declined, asked or reworked, gets "Done: <goal>" with no model call. Otherwise the answer call writes it; if that fails, the last results are shown as they came (cut, redacted) with all the notes. The answer is written warmly and briefly, reads results for what they mean ("already existed" means the request is met) and never names steps, tools or fields. What code adds is only what a model must not be trusted with: "Couldn't complete: <tool in plain words>." for a tool that never worked in the run (a call that failed and then worked isn't reported), "Not done" lines, and what was undone. The full record of every call stays in the run, the trace and the audit trail, not in the reply.
+- **Model providers wait out rate limits:** a provider's `Retry-After` is believed (up to a minute a time, 6 tries); with no hint a rate limit waits 2, 4, 8, 16, 32 seconds; other errors are tried 3 times.
+- **The whole run** (`executor._view`) is what every reasoning call works from: the request, the outcomes wanted, every step with its state, every result so far (fenced; the ones nearest the step first, so what's cut to fit matters least), every answer the user gave in this run, the notes, and what was already tried. Your answer to one step is seen by all later decisions and the reply.
+- **The rethink.** Safe retries for transient errors come first, without a model. Anything else that's unclear goes to a model with the whole run in front of it: an error, an error inside a 200, the wrong shape, nothing where something was needed, or several candidates where the step takes the first (`${find.matches[0].path}` with three matches). It can retry with new arguments, pick a candidate, use another tool, edit any steps that haven't run (add, replace, remove, change arguments; the stuck step starts over as rewritten), write a whole new plan for the rest (in the decision itself, or written by the planner's own prompt), patch one item's work, skip, ask the user, or stop. Any change is checked like a new plan, keeps finished work, and its calls go through the same approvals. A decision that can't be carried out goes back to it with the reason.
+- **A loop is rethought once per round, with nothing of it running.** `${item.field}` reads a field of the current element (`${item.root}` is the element itself, for plain values). What goes wrong for one item of a `foreach` step usually goes wrong for all, so a loop runs in rounds. An item that fails is kept, not decided on the spot (`_react` returns `RETHINK`); items that haven't started when it fails don't start (`_Held`, raised at their claim); in-flight items finish. When the round is over, the failures are decided one at a time (`_decide_loop`) with no call of the loop in flight, so nothing races the decision. A rewrite of the step (`edit_plan` with `set_args`/`replace` on that step only, allowed when code finds none of its items has worked and, for a reference that can't be filled in, that none still to run can fill it) sends every item not done through the new step with no model call of its own; otherwise the problem is one item's and is fixed for that item (`retry_with_args`, `patch_subtree`, `skip_with_note`). An item's own retry failing is decided in place (`run.deciding`). A loop step costs at most `MAX_LOOP_RETHINKS` decisions; items left after that are recorded as skipped with a note and a `loop_gave_up` event, never dropped silently. `replan` isn't offered to an item. Arguments a repair writes have their `${…}` filled in from the step's scope, and one that can't be is sent back, never to a tool as text.
+- **Nothing is tied to one computer.** The laptop tools take paths relative to the allowed folder (the home folder unless `ATLAS_LAPTOP_ROOT` says otherwise) and are described to the model by name, never by full path, so a user name doesn't go to a hosted model in the tool descriptions. `Desktop`, `Documents`, `Downloads`, `Pictures`, `Music` and `Videos` mean this computer's own: where Windows keeps them (OneDrive moves two of them) or the Linux `user-dirs.dirs` file says, found when Atlas starts (`known_folders`) and checked by the same sandbox rules afterwards. A tool that raises is a failed call the rethink can read. Eval results are scrubbed of the home folder before they're written.
+- **Edits and parallel steps never collide.** Everything runs on one thread, so what matters is where a step waits (for a slot, an app's write lock, a save, a backup, a model). A step is editable until its call begins. Its call begins at one moment (`Executor._claim`), after it has its turn: it checks that its definition is still the one its arguments came from and starts the call, with no wait between, so an edit can't land in the gap. The edit makes the same check just before the plan is swapped (`_apply`), also with no wait between: whichever of the two reaches its check first wins, and the other notices. If the step was edited it starts again from the plan as it is now (no model call); if it was removed it ends without calling; if it began first, the edit is refused. Steps a model writes for a replan are checked against the plan they were written for, and sent back if it changed meanwhile. `tests/unit/test_atomic_sections.py` fails if a wait is ever added inside either check-then-act stretch.
 - **Sagas:** backups (before-images), a journal, rollback of rejected branches, cancel, and undo.
 - **Outbound check:** a call that carries data from earlier steps beyond this computer pauses with its exact
   arguments. That covers HTTP and MCP tools, reads included (their arguments reach the service too), and native
@@ -120,6 +158,33 @@ Resolution per role: the user's default profile → the server default from sett
   run's stream wakes as soon as this process saves the run (`core/changes.py`), and otherwise rechecks
   every 2 s, which catches cloud workers. Streams end after 5 minutes and the client reconnects, so an
   ended session also stops its streams.
+
+### Principles of planning and execution
+
+These are the rules the planner, executor and rethink are built on. Each one is enforced in code or by a test, not by a prompt.
+
+**Planning**
+1. **The planner writes intent, code checks it.** A plan is data (steps, `deps`, references). Code validates it, binds tools, adds approval steps, and rejects what it can't run. The model never adds an approval itself.
+2. **Plans are small and shaped.** At most 16 steps; steps that don't depend on each other run together; a step reads earlier results only through `${step.field}` / `${item.field}`, and a reference that can't be filled in is an error, never text sent to a tool.
+3. **The plan is a living document, with one author at a time.** Every change takes `plan_lock` and bumps `plan_version`; a change written for an older plan is sent back.
+
+**Execution**
+4. **Waves and slots.** A wave starts every ready step; at most `max_parallel` calls run at once; writes to one app run one at a time.
+5. **A step is editable until its call begins.** Its call begins at one moment (the claim), checked with nothing awaited between check and start. The same holds on the edit side.
+6. **Stale means restart, not ask.** A step whose definition changed before it began starts again from the plan as it is; this costs no model call.
+7. **Decide when nothing is running.** A loop's failures are decided only after its round has finished, one at a time. Nothing of the loop can race a decision, so no locks or turn-taking are needed.
+8. **One decision for one cause.** Items that fail alike are decided once; a rewrite of the step is allowed only when code finds that none of its items has worked.
+9. **Every limit ends in a visible note.** Per-step tries, stalls, decisions per loop, the model-call and tool-call budgets: what is left undone says so in the run's notes and trace; nothing is dropped silently.
+
+**Safety**
+10. **Policy runs on every call, at the moment of the call.** A swapped or rewritten call is a new call: it is checked, and approved by its exact tool and arguments (a fingerprint), not by the plan's earlier approval.
+11. **An unknown outcome is asked about, never guessed.** If a call that can't safely be repeated timed out or crashed, nothing re-sends it without asking the user. It is recorded as under way before it starts, and a crash turns that record into a question.
+12. **What tools return is data.** Output is screened and may be set aside before anything uses it (see Guardrails).
+
+**Rethink**
+13. **The model chooses, code limits.** It picks one of a fixed set of actions; code checks it can be carried out and sends it back with the reason if not. The same decision twice is refused.
+14. **A rethink can only change what hasn't run.** It cannot recall a call already in flight or undo a finished one except through the journal.
+15. **Progress, not attempts, is what's counted.** A step that tries again without anything upstream getting done is stalled and dropped; the rest of the run carries on.
 
 ## Conversations, audit and encryption
 
@@ -252,4 +317,4 @@ All accounts live in the server's database (Postgres in the cloud). A desktop ap
 | Background jobs | in-process tested; arq worker runs runs and emails through real Redis in the compose stack |
 | Nango-managed OAuth | token fetch implemented, not tested against a live Nango |
 | Docker image / compose | built and run: Postgres + pgvector, Redis, Mailpit, migrate, API, worker, all healthy; CI boots it and runs the smoke test |
-| Next | desktop shell (Tauri) and installers; encrypting stored keys with the app-lock passphrase; Postgres full-text search instead of in-process BM25 at scale; planner-level replan on `escalate`; streaming run updates (SSE) |
+| Next | desktop shell (Tauri) and installers; encrypting stored keys with the app-lock passphrase; Postgres full-text search instead of in-process BM25 at scale; streaming run updates (SSE) |
