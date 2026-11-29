@@ -5,6 +5,7 @@ import { icon } from "../icons.js";
 import { appName, appTile, riskPill, toolLabel } from "../ui.js";
 import { editContract, loadAdd } from "./addtool.js";
 import { loadRegistry, openTool } from "./registry.js";
+import { loadServers } from "./servers.js";
 
 let allTools = null, byApp = new Map(), openApp = null;
 
@@ -18,7 +19,8 @@ function row(t, withApp) {
 
 function showTab(tab) {
   for (const b of $("tools-tabs").querySelectorAll("button")) b.classList.toggle("active", b.dataset.tab === tab);
-  for (const name of ["apps", "registry", "add"]) $(`tools-pane-${name}`).hidden = name !== tab;
+  for (const name of ["apps", "servers", "registry", "add"]) $(`tools-pane-${name}`).hidden = name !== tab;
+  if (tab === "servers") loadServers();
   if (tab === "registry") loadRegistry();
   if (tab === "add") loadAdd();
 }

@@ -1,10 +1,11 @@
-"""Static checks on a bound plan, before anything runs."""
+"""Static checks on a bound plan, before anything runs. Approvals aren't one of them: they happen when a
+call is about to run (Executor._invoke), so the plan never has to remember them."""
 from __future__ import annotations
 
-import fnmatch
-
+from atlas.domain import dataflow
+from atlas.domain.args import check_args
 from atlas.domain.models import NodeType, Plan, Principal, Risk, SagaType, ToolSet
-from atlas.domain.policy import Effect, PolicyEngine
+from atlas.domain.policy import PolicyEngine
 from atlas.domain.refs import refs_in
 
 MAX_NODES = 16
@@ -41,12 +42,6 @@ def ancestors(plan: Plan, node_id: str) -> set[str]:
     return out
 
 
-def may_need_approval(policy: PolicyEngine, tool: str, risk: Risk) -> bool:
-    if risk in (Risk.SEND, Risk.DESTRUCTIVE):
-        return True
-    return any(r.effect is Effect.ASK and fnmatch.fnmatch(tool, r.tool) for r in policy.rules)
-
-
 def validate(plan: Plan, principal: Principal, tools: ToolSet, policy: PolicyEngine) -> list[str]:
     errors: list[str] = []
     ids = [n.id for n in plan.nodes]
@@ -65,6 +60,7 @@ def validate(plan: Plan, principal: Principal, tools: ToolSet, policy: PolicyEng
     except ValueError as e:
         return [str(e)]
 
+    errors += dataflow.check(plan, tools)          # foreach is a list; every ${step.field} exists and fits
     for n in plan.nodes:
         anc = ancestors(plan, n.id)
         allowed_roots = anc | ({"item"} if (n.foreach or n.item_ctx is not None) else set())
@@ -79,13 +75,11 @@ def validate(plan: Plan, principal: Principal, tools: ToolSet, policy: PolicyEng
                 continue
             if not policy.can_offer(principal, card):
                 errors.append(f"{n.id}: tool {card.name} is not permitted")
+            errors += [f"{n.id}: {p}" for p in check_args(card, n.args)]
             saga = card.binding.saga.type
             if saga is SagaType.PIVOT or card.risk in (Risk.SEND, Risk.DESTRUCTIVE):
                 for later in plan.descendants(n.id):
                     lc = tools.get(plan.node(later).tool or "")
                     if lc and lc.binding.saga.type is SagaType.COMPENSATABLE:
                         errors.append(f"saga order: compensatable {later} runs after irreversible {n.id}")
-            if may_need_approval(policy, card.name, card.risk):
-                if not any(plan.node(a).type is NodeType.APPROVAL for a in anc):
-                    errors.append(f"{n.id}: {card.name} needs an approval step before it")
     return errors

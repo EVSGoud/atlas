@@ -1,4 +1,4 @@
-.PHONY: lock install lint typecheck test test-pg test-services check serve demo up up-llm down migrate services smoke dist e2e
+.PHONY: lock install lint typecheck test test-pg test-services check serve demo eval-plan up up-llm down migrate services smoke dist e2e
 
 # backend/ is the Python API + worker; frontend/ is the static web app. Both deploy as their own images.
 B := cd backend &&
@@ -36,6 +36,8 @@ dist:               ## build the wheel with the web app inside (pip install it a
 	cp LICENSE NOTICE backend/
 	$(B) python -m build --wheel
 	rm -rf backend/src/atlas/web
+eval-plan:          ## planning eval against local Ollama models: make eval-plan MODELS="qwen3:8b qwen2.5:7b"
+	$(B) python -m evals.planning.run $(foreach m,$(or $(MODELS),qwen3:8b),--model $(m))
 demo:               ## offline narrated walkthrough
 	$(B) python examples/flight_delay/run.py
 services:           ## only the backing services (Postgres, Redis, Mailpit)

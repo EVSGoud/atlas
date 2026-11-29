@@ -168,7 +168,7 @@ async def test_the_final_answer_comes_from_the_results():
 async def test_without_a_model_answer_the_summary_still_stands():
     ex = executor()
     run = await ex.advance(ex.start(ME, plan(FIRST)), context([READ], Fake()))
-    assert run.status == "done" and run.reply.startswith("Done.")
+    assert run.status == "done" and "here is what came back" in run.reply
 
 
 async def test_answering_a_question_moves_on_instead_of_asking_again():
@@ -178,7 +178,7 @@ async def test_answering_a_question_moves_on_instead_of_asking_again():
     run = await ex.advance(ex.start(ME, plan(FIRST)), ctx)
     assert run.status == "waiting" and run.pending.kind == "question"
     run = await ex.answer(run, ctx, "yes, skip it")
-    assert run.status == "done" and run.state["n1"] == "skipped" and len(fake.calls) == 1
+    assert run.status == "failed" and run.state["n1"] == "skipped" and len(fake.calls) == 1   # moved on, nothing done
 
 
 async def test_steps_that_need_a_skipped_step_are_skipped_and_the_rest_runs():
@@ -280,9 +280,9 @@ async def test_parallel_calls_are_capped_and_writes_to_one_app_go_one_at_a_time(
     assert fake.peak == 3 and len(fake.calls) == 21
 
     writes = PlanNode(id="n2", tool=SEND.name, deps=["n1"], foreach="${n1.items}")
-    fake = Fake({source.name: ToolResult(ok=True, data={"items": [1, 2, 3, 4]}, status=200)})
+    fake = Fake({source.name: ToolResult(ok=True, data={"items": [1, 2, 3]}, status=200)})     # more than 3 would ask
     await ex.advance(ex.start(ME, plan(PlanNode(id="n1", tool=source.name), writes)), context([source, SEND], fake))
-    assert fake.peak == 1 and len(fake.calls) == 5
+    assert fake.peak == 1 and len(fake.calls) == 4
 
 
 async def test_time_budget_counts_work_across_resumes():
@@ -290,7 +290,7 @@ async def test_time_budget_counts_work_across_resumes():
     run = ex.start(ME, plan(FIRST))
     run.worked = 11.0
     run = await ex.advance(run, context([READ], Fake()))
-    assert run.status == "failed" and "time budget" in run.reply
+    assert run.status == "failed" and any("time budget" in n for n in run.notes) and "budget" not in run.reply
 
 
 async def test_a_patch_cannot_be_patched_and_has_a_size_limit():
@@ -298,4 +298,74 @@ async def test_a_patch_cannot_be_patched_and_has_a_size_limit():
     run = ex.start(ME, plan(PlanNode(id="n1~x.p0", tool=READ.name), PlanNode(id="n2", tool=READ.name)))
     run.ctx = context([READ], Fake())
     assert (await ex._patch(run, run.plan.node("n1~x.p0"), None, {}, [{"id": "a"}]))[0] is False
-    assert (await ex._patch(run, run.plan.node("n2"), None, {}, [{"id": str(i)} for i in range(4)]))[0] is False
+    assert (await ex._patch(run, run.plan.node("n2"), None, {}, [{"id": str(i)} for i in range(9)]))[0] is False
+
+
+FIND = card("files__find")
+OPEN = card("files__open", Risk.WRITE)
+NOTHING = ToolResult(ok=True, data={"matches": []}, status=200)
+
+
+def open_109() -> Plan:
+    find = PlanNode(id="find", tool=FIND.name, args={"q": "109"})
+    return plan(find, PlanNode(id="open", tool=OPEN.name, deps=["find"], args={"target": "${find.matches[0].path}"}))
+
+
+async def test_a_run_where_nothing_could_be_done_is_not_called_done():
+    """'open the file 109': nothing found, the repair can't help, so nothing opens. That's a failure, said plainly."""
+    llm = ScriptedLLM({"repair": {"action": "skip_with_note", "reason": "no file called 109"},
+                       "answer": {"reply": "I couldn't find a file called 109, so I didn't open anything."}})
+    fake = Fake({FIND.name: ToolResult(ok=False, error="no matches", status=404)})
+    ex = executor()
+    run = await ex.advance(ex.start(ME, open_109()), context([FIND, OPEN], fake, llm))
+    assert run.status == "failed" and fake.calls == [FIND.name]
+    assert run.reply.startswith("I couldn't find a file called 109, so I didn't open anything.")
+    assert "Couldn't complete: find." in run.reply                # said by code, whatever the model wrote
+    answer = next(e for e in llm.log if e["purpose"] == "answer")["user"]
+    assert "find" in answer and "skipped" in answer                 # it knew which steps didn't run
+
+
+async def test_a_find_that_worked_does_not_make_a_skipped_open_done():
+    """The find ran and found nothing; the open had nothing to open. Without a model answer it still says so."""
+    llm = ScriptedLLM({"repair": {"action": "skip_with_note", "reason": "no file called 109"}})
+    ex = executor()
+    run = await ex.advance(ex.start(ME, open_109()), context([FIND, OPEN], Fake({FIND.name: NOTHING}), llm))
+    assert run.state == {"find": "done", "open": "skipped"}
+    assert run.status == "failed" and run.reply.startswith("Nothing was done.") and "Notes:" in run.reply
+
+
+async def test_one_outcome_done_out_of_two_is_done_and_says_what_was_skipped():
+    other = card("crm__get")
+    p = plan(FIRST, PlanNode(id="n2", tool=other.name, args={"q": "${n9.x}"}))      # n2's reference can't resolve
+    llm = ScriptedLLM({"repair": {"action": "skip_with_note", "reason": "nothing to look up"},
+                       "answer": {"reply": "Here's the list; I couldn't do the lookup."}})
+    ex = executor()
+    run = await ex.advance(ex.start(ME, p), context([READ, other], Fake(), llm))
+    assert run.status == "done" and run.reply.startswith("Here's the list")
+
+
+async def test_declining_the_last_step_is_the_users_choice_so_the_run_is_done():
+    carry = PlanNode(id="n2", tool=SEND.name, deps=["n1"], args={"q": "${n1.id}"})      # carries data out: asks
+    ex = executor()
+    ctx = context([READ, SEND], Fake())
+    run = await ex.advance(ex.start(ME, plan(FIRST, carry)), ctx)
+    assert run.status == "waiting"
+    run = await ex.approve(run, ctx, reject_branches=["step"])
+    assert run.status == "done" and run.state["n2"] == "skipped"
+
+
+async def test_answering_a_question_is_not_choosing_to_skip():
+    """The repair asked 'is the name right?' and the user said 'yes': that's no reason to call it done."""
+    fake = Fake({READ.name: INJECTED})
+    ex = executor()
+    ctx = context([READ], fake)
+    run = await ex.answer(await ex.advance(ex.start(ME, plan(FIRST)), ctx), ctx, "yes")
+    assert run.status == "failed"
+
+
+async def test_a_good_answer_replaces_the_internal_notes():
+    llm = ScriptedLLM({"answer": {"reply": "Moved it."}})
+    ex = executor()
+    run = await ex.advance(ex.start(ME, plan(FIRST, SECOND)), context([READ, SEND], Fake(), llm))
+    run.notes.append("n9: internal detail")
+    assert "Notes:" not in ex._summary(run, answer="Moved it.") and "Notes:" in ex._summary(run)

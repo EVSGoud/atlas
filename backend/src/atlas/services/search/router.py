@@ -47,6 +47,9 @@ class ToolRouter:
         least one real word with the request: a better tool off the menu means the planner should
         see it first, and nearest-but-unrelated must never bind silently."""
         want = capability.strip().lower()
+        named = (self.tools.get(capability.strip()) or self.tools.get(want)) if want else None   # a tool's own name
+        if named and named.name in self._offerable and (within is None or named.name in within):
+            return named
         exact = [c for c in self.tools.all() if want and c.name in self._offerable
                  and (within is None or c.name in within) and want in (x.lower() for x in c.capabilities)]
         if len(exact) == 1:

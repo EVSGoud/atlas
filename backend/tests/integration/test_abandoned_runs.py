@@ -146,7 +146,9 @@ async def test_the_view_says_when_a_pause_runs_out(paused):
 async def test_the_planner_sees_arguments(container, client):
     me = await signup(client, "m@x.io")
     await seed_user(container, me["user_id"])
-    llm = ScriptedLLM({"plan": {"goal": "g", "nodes": [], "out_of_scope": "nope"}})
+    llm = ScriptedLLM({"plan": {"needs": [], "goal": "g", "nodes": [], "out_of_scope": "nope"}})
     container.models.llm_override = lambda uid: llm
     await client.post("/v1/chat?wait=true", json={"session_id": "s2", "message": "find my events"}, headers=me["headers"])
-    assert "(args:" in llm.log[0]["user"]
+    menu = llm.log[0]["user"]
+    assert "- list calendar events\n    what: List calendar events in a time range." in menu
+    assert 'args: date (string; default "today")' in menu and "returns: events" in menu

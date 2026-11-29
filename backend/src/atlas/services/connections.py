@@ -62,6 +62,20 @@ class ConnectionService:
     async def remove(self, s: AsyncSession, user_id: str, auth_ref: str) -> None:
         await ConnectionRepo(s, user_id).delete(auth_ref)
 
+    async def forget(self, s: AsyncSession, user_id: str, auth_ref: str) -> bool:
+        """Remove a sign-in, and first tell the service it's no longer used, where it says how: deleting Atlas's copy
+        alone leaves the tokens working until they expire. Returns whether the service confirmed."""
+        row = await ConnectionRepo(s, user_id).get(auth_ref)
+        told = False
+        if row is not None and row.kind == "oauth2" and self.oauth is not None:
+            refresh = self.cipher.decrypt(row.refresh_enc) if row.refresh_enc else ""
+            access = self.cipher.decrypt(row.secret_enc) if row.secret_enc else ""
+            # ending the refresh token ends the sign-in (and, for most services, its access tokens with it)
+            told = await self.oauth.revoke(s, auth_ref, refresh, "refresh_token") if refresh else False
+            told = await self.oauth.revoke(s, auth_ref, access, "access_token") or told
+        await self.remove(s, user_id, auth_ref)
+        return told
+
     async def mark(self, s: AsyncSession, user_id: str, auth_ref: str, status: str, error: str = "") -> None:
         row = await ConnectionRepo(s, user_id).get(auth_ref)
         if row is not None:
@@ -162,12 +176,16 @@ class ConnectionService:
             row = await repo.get(ref)
             if row is not None:
                 row.last_used_at = at
+        wants = getattr(vault, "wants", {})
+        for ref, more in wants.items():                      # the next sign-in asks for the extra access
+            if self.oauth is not None:
+                await self.oauth.add_scopes(s, ref, more)
         for ref, reason in vault.rejected.items():
             row = await repo.get(ref)
             if row is None:
                 continue
             row.status, row.last_error, row.updated_at = "invalid", reason[:500], time.time()
-            if row.kind == "oauth2" and await self._refresh(s, user_id, row):
+            if row.kind == "oauth2" and ref not in wants and await self._refresh(s, user_id, row):
                 recovered.append(ref)
         return recovered
 

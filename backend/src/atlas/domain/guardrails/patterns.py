@@ -1,5 +1,10 @@
-"""Shared detection patterns for injection / jailbreak / secrets."""
+"""Shared detection patterns for injection / jailbreak / hidden characters. Secret redaction is core's
+(atlas.core.redact), re-exported here for the guardrails that use it."""
 import re
+
+from atlas.core.redact import SECRET_PATTERNS, redact
+
+__all__ = ["CONTROL_CHARS", "INJECTION_PATTERNS", "INVISIBLE_CHARS", "SECRET_PATTERNS", "find_injections", "redact"]
 
 INJECTION_PATTERNS = [
     (re.compile(r"\bignore (all |any |the )?(previous|prior|above|earlier) (instructions|rules|prompts?)", re.I), "override-instructions"),
@@ -15,25 +20,12 @@ INJECTION_PATTERNS = [
 ]
 
 INVISIBLE_CHARS = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff\U000e0000-\U000e007f]")
-
-SECRET_PATTERNS = [
-    (re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"), "[REDACTED_API_KEY]"),
-    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[REDACTED_AWS_KEY]"),
-    (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{30,}\b"), "[REDACTED_GITHUB_TOKEN]"),
-    (re.compile(r"\bBearer\s+[A-Za-z0-9._~+/-]{16,}=*", re.I), "Bearer [REDACTED]"),
-    (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"), "[REDACTED_JWT]"),
-    (re.compile(r"\b(?:\d[ -]?){13,19}\b"), "[REDACTED_NUMBER]"),
-]
-
+# Control characters: terminal escapes (\x1b[31m\u2026), backspaces, NULs. Stripped wherever text is shown or sent to a
+# model, but not treated as an attack: plenty of honest tool output has colour codes in it. Tab and newlines stay.
+CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 
 def find_injections(text: str) -> list[str]:
     hits = [label for rx, label in INJECTION_PATTERNS if rx.search(text)]
     if INVISIBLE_CHARS.search(text):
         hits.append("invisible-characters")
     return sorted(set(hits))
-
-
-def redact(text: str) -> str:
-    for rx, repl in SECRET_PATTERNS:
-        text = rx.sub(repl, text)
-    return text

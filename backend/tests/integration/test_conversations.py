@@ -6,17 +6,18 @@ import pytest
 import sqlalchemy as sa
 
 from atlas.core.security import Cipher
+from atlas.domain.guardrails.output_guard import LEFT_OUT
 from atlas.infra.db import models as m
 from atlas.infra.db.session import Database
 from atlas.infra.db.types import SEALED, UNREADABLE
 from atlas.infra.llm.base import ScriptedLLM
-from atlas.services.conversation import FOLD_AT, KEEP_TURNS, LEFT_OUT, guarded
+from atlas.services.conversation import FOLD_AT, KEEP_TURNS, guarded
 from tests.conftest import signup
 
 LOOKUP = {"app": "crm", "name": "get_customer", "description": "Read a customer's record by name.", "method": "GET",
           "endpoint": "https://crm.example.com/customers", "capabilities": ["look up customer"],
           "input_schema": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}}
-PLAN = {"goal": "Look up the customer", "nodes": [
+PLAN = {"needs": [], "goal": "Look up the customer", "nodes": [
     {"id": "n1", "type": "tool", "capability": "look up customer", "args": {"name": "Ada"}}]}
 
 

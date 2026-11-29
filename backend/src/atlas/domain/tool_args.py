@@ -7,12 +7,48 @@ so the repair step (or the model) can correct the call instead of seeing a vendo
 """
 from __future__ import annotations
 
+import re
+from datetime import date
 from typing import Any
 
-from jsonschema import Draft202012Validator
+from jsonschema import Draft202012Validator, FormatChecker
 from jsonschema.exceptions import SchemaError
 
 _BOOL = {"true": True, "false": False, "yes": True, "no": False, "1": True, "0": False}
+
+# Formats a tool can declare on a text argument ("format": "email"). A value that isn't one is refused before the
+# plan runs, so a name like "Sam" can't be passed off as an address: it has to be looked up first.
+_EMAIL = re.compile(r"[^@\s<>(),;:\"]+@[^@\s<>(),;:\"]+\.[A-Za-z]{2,}")
+_URL = re.compile(r"https?://[^\s/?#]+\.[^\s/?#]+\S*|https?://localhost(:\d+)?\S*", re.I)
+FORMATS = FormatChecker(formats=())
+_SAY = {"email": "an email address", "uri": "an address with a scheme (https:, mailto:…)", "url": "a web address (https://…)",
+        "date": "a date like 2026-03-01"}
+
+
+@FORMATS.checks("email")
+def _is_email(v: object) -> bool:
+    return not isinstance(v, str) or _EMAIL.fullmatch(v.strip()) is not None
+
+
+@FORMATS.checks("url")
+def _is_url(v: object) -> bool:
+    return not isinstance(v, str) or _URL.fullmatch(v.strip()) is not None
+
+
+@FORMATS.checks("uri")                 # the standard format imported schemas use: any scheme (mailto:, urn:…)
+def _is_uri(v: object) -> bool:
+    return not isinstance(v, str) or re.fullmatch(r"[A-Za-z][A-Za-z0-9+.\-]*:\S+", v.strip()) is not None
+
+
+@FORMATS.checks("date")
+def _is_date(v: object) -> bool:
+    if not isinstance(v, str):
+        return True
+    try:
+        date.fromisoformat(v.strip())
+    except ValueError:
+        return False
+    return True
 
 
 def _coerce(value: Any, schema: dict[str, Any]) -> Any:
@@ -56,6 +92,8 @@ def _message(e: Any) -> str:
         return f"{where} must be at most {e.validator_value} (got {v!r})"
     if kind in ("minLength", "maxLength", "minItems", "maxItems", "pattern"):
         return f"{where}: {e.message}"
+    if kind == "format":
+        return f"{where} must be {_SAY.get(e.validator_value, e.validator_value)} (got {v!r})"
     if kind == "additionalProperties":
         return f"{e.message} (remove it)"
     return f"{where}: {e.message}"
@@ -66,7 +104,7 @@ def check_args(schema: dict[str, Any], args: dict[str, Any], limit: int = 5) -> 
     props = (schema or {}).get("properties") or {}
     fixed = {k: _coerce(v, props[k]) if isinstance(props.get(k), dict) else v for k, v in args.items()}
     try:
-        validator = Draft202012Validator(schema or {"type": "object"})
+        validator = Draft202012Validator(schema or {"type": "object"}, format_checker=FORMATS)
         errors = sorted(validator.iter_errors(fixed), key=lambda e: list(e.absolute_path))
     except SchemaError:
         missing = [k for k in (schema or {}).get("required", []) if k not in fixed]   # a broken schema: basics only

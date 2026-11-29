@@ -26,6 +26,12 @@ async def db(c: Container = Depends(container)) -> AsyncIterator[AsyncSession]:
         yield s
 
 
+# Every route takes its database session through this. scope="function": what the request wrote is saved before the
+# reply goes out (FastAPI's default saves after it), so a client that acts on the reply at once finds it, e.g. the
+# app's first request after the desktop sign-in made its session.
+DB = Depends(db, scope="function")
+
+
 async def principal(creds: HTTPAuthorizationCredentials | None = Depends(bearer),
                     c: Container = Depends(container)) -> Principal:
     if creds is None:

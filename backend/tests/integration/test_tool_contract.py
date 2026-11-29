@@ -138,7 +138,7 @@ async def test_a_registered_tool_runs_through_the_whole_stack(client, container)
         return httpx.Response(200, json={"note_id": "n7"})
 
     container.http_client = httpx.AsyncClient(transport=httpx.MockTransport(api))
-    llm = ScriptedLLM({"plan": {"goal": "Add a note", "nodes": [
+    llm = ScriptedLLM({"plan": {"needs": [], "goal": "Add a note", "nodes": [
         {"id": "n1", "type": "tool", "capability": "add customer note", "args": {"customer_id": "c 1", "text": "hello"}}]},
         "answer": {"reply": "Added note n7."}})
     container.models.llm_override = lambda uid: llm
@@ -147,7 +147,8 @@ async def test_a_registered_tool_runs_through_the_whole_stack(client, container)
     assert out["status"] == "done", out
     assert out["reply"].startswith("Added note n7.")
     assert str(seen[0].url) == "https://crm.example.com/customers/c%201/notes" and b'"text"' in seen[0].content
-    assert "customer_id, text" in llm.log[0]["user"].replace("*", "") and "note_id" in llm.log[0]["user"]
+    menu = llm.log[0]["user"]
+    assert "args: customer_id* (string); text* (string)" in menu and "returns: note_id (string)" in menu
 
 
 async def test_the_preview_says_what_would_happen_and_saves_nothing(client, container):

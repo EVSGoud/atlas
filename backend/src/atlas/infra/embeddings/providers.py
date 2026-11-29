@@ -8,7 +8,7 @@ from typing import Literal, Protocol
 
 import httpx
 
-from atlas.services.search.bm25 import tokenize
+from atlas.domain.text import tokenize
 
 Kind = Literal["document", "query"]
 

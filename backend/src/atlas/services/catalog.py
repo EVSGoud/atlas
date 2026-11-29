@@ -88,3 +88,10 @@ class CatalogService:
     async def set_enabled(self, s: AsyncSession, user_id: str, tool_id: str, enabled: bool) -> None:
         await ToolRepo(s).set_user_enabled(user_id, tool_id, enabled)
         await self.bump(s)
+
+    async def entry(self, s: AsyncSession, user_id: str, tool_id: str, *, admin: bool) -> tuple[Any, ToolCard, bool]:
+        """One tool this person can see, as stored: its row, its card, and whether it's theirs to change (their own,
+        or a shared one for an admin; never a built-in)."""
+        row = await ToolRepo(s).get_visible(user_id, tool_id)
+        mine = row.source != "native" and (row.owner_id == user_id or (row.owner_id is None and admin))
+        return row, card_from_row(row), mine

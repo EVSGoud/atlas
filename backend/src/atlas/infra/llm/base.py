@@ -66,6 +66,8 @@ class ScriptedLLM:
             raise LLMError(f"no scripted response for {purpose!r}")
         resp = self.script[key]
         if isinstance(resp, list):
+            if not resp:               # out of answers: like a model that fails, not a crash
+                raise LLMError(f"no scripted response left for {purpose!r}")
             resp = resp.pop(0)
         if callable(resp):
             resp = resp(system, user)

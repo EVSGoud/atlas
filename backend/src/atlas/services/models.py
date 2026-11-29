@@ -67,6 +67,17 @@ class ModelService:
             extra_headers=extra_headers or {}, is_default=is_default)
         return self.public(row)
 
+    async def profiles(self, s: AsyncSession, user_id: str) -> list[dict[str, Any]]:
+        return [self.public(r) for r in await LlmProfileRepo(s, user_id).list()]
+
+    async def has_own(self, s: AsyncSession, user_id: str) -> bool:
+        """Whether the person set up a model of their own (not the platform's default)."""
+        return bool(await LlmProfileRepo(s, user_id).list())
+
+    @property
+    def has_default(self) -> bool:
+        return bool(self.settings.default_llm_provider and self.settings.default_llm_model)
+
     def public(self, row: LlmProfile) -> dict[str, Any]:
         """What the API shows: never the key itself."""
         key = self.cipher.decrypt(row.api_key_enc) if row.api_key_enc else ""
@@ -79,7 +90,10 @@ class ModelService:
         return ChatProvider(ModelConfig(
             provider=row.provider, model=row.model, base_url=row.base_url,
             api_key=self.cipher.decrypt(row.api_key_enc) if row.api_key_enc else "",
-            structured_mode=row.structured_mode, extra_headers=dict(row.extra_headers)), client=self.http_factory())
+            structured_mode=row.structured_mode, extra_headers=dict(row.extra_headers),
+            context_tokens=self.settings.ollama_context_tokens, keep_alive=self.settings.ollama_keep_alive,
+            temperature=self.settings.ollama_temperature, think=self.settings.ollama_think),
+            client=self.http_factory())
 
     def _default_chat(self, small: bool) -> ChatProvider | None:
         st = self.settings
@@ -88,7 +102,10 @@ class ModelService:
             return None
         return ChatProvider(ModelConfig(provider=st.default_llm_provider, model=model, api_key=st.default_llm_api_key,
                                         base_url=st.default_llm_base_url,
-                                        structured_mode=st.default_llm_structured_mode), client=self.http_factory())
+                                        structured_mode=st.default_llm_structured_mode,
+                                        context_tokens=st.ollama_context_tokens, keep_alive=st.ollama_keep_alive,
+                                        temperature=st.ollama_temperature, think=st.ollama_think),
+                            client=self.http_factory())
 
     def _embedder_from(self, provider: str, model: str, api_key: str, base_url: str) -> Embedder:
         if provider == "voyage":

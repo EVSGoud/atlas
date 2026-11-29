@@ -136,7 +136,7 @@ def register_tools(reg: NativeRegistry, w: World) -> None:
 
 def scripted_llm(w: World) -> ScriptedLLM:
     plan = {
-        "goal": "Reschedule afternoon meetings affected by the flight delay and notify attendees",
+        "needs": [], "goal": "Reschedule afternoon meetings affected by the flight delay and notify attendees",
         "nodes": [
             {"id": "n1", "type": "tool", "capability": "search email", "intent": "find today's flight booking",
              "args": {"query": "flight booking today"}},
@@ -163,8 +163,8 @@ def scripted_llm(w: World) -> ScriptedLLM:
              "args": {"draft_id": "${item.n7.draft_id}"}},
         ],
     }
-    affected = {"affected": [copy.deepcopy(w.events[k]) for k in ("evt_design", "evt_priya", "evt_vendor")],
-                "reason": "lands 16:40, +45 min travel: free from 17:25"}
+    affected = {"result": {"affected": [copy.deepcopy(w.events[k]) for k in ("evt_design", "evt_priya", "evt_vendor")]},
+                "next": "continue", "reason": "lands 16:40, +45 min travel: free from 17:25"}
     vendor_patch = {
         "action": "patch_subtree",
         "reason": "external calendar not visible; propose times by email instead of moving the event",

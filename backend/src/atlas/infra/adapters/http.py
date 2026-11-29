@@ -9,11 +9,15 @@ Placement modes: all arguments in the body, the query string or the path templat
 """
 from __future__ import annotations
 
+import asyncio
+import json
 from typing import Any
 from urllib.parse import quote
 
 import httpx
 
+from atlas.core.errors import BadRequest
+from atlas.core.security import check_outbound_url
 from atlas.domain.models import Binding, ToolCard, ToolResult
 from atlas.infra.adapters.base import CallContext
 
@@ -54,9 +58,18 @@ def build_request(b: Binding, args: dict[str, Any], secret: str | None) -> dict[
     return {"method": b.method, "url": url, **kw}
 
 
+MAX_REDIRECTS = 5
+MAX_RESPONSE_BYTES = 5_000_000
+
+
 class HttpAdapter:
-    def __init__(self, client: httpx.AsyncClient | None = None) -> None:
-        self.client = client or httpx.AsyncClient(follow_redirects=True)
+    """Every request, and every redirect it's sent on, is checked against the outbound rules at the moment it's made:
+    an address that was public when the tool was registered can point somewhere private later, or redirect there.
+    A credential is never carried to another host, and an answer bigger than MAX_RESPONSE_BYTES is refused."""
+
+    def __init__(self, client: httpx.AsyncClient | None = None, *, allow_private: bool = True) -> None:
+        self.client = client or httpx.AsyncClient()
+        self.allow_private = allow_private
 
     async def call(self, card: ToolCard, args: dict[str, Any], ctx: CallContext) -> ToolResult:
         b = card.binding
@@ -65,17 +78,54 @@ class HttpAdapter:
         secret = ctx.vault.secret(ctx.principal.user_id, b.auth_ref) if b.auth_ref else None
         try:
             req = build_request(b, args, secret)
-            r = await self.client.request(req.pop("method"), req.pop("url"), timeout=b.timeout_s, **req)
+            status, body = await self._send(req.pop("method"), req.pop("url"), b.timeout_s, secret, req)
         except httpx.TimeoutException:
             return ToolResult(ok=False, error="timeout", status=504)
         except httpx.HTTPError as e:
             return ToolResult(ok=False, error=f"network: {e}", status=503)
+        except Refused as e:
+            return ToolResult(ok=False, error=str(e), status=e.status)
         except (KeyError, IndexError, ValueError) as e:            # a path argument the model left out
             return ToolResult(ok=False, error=f"bad arguments: {e}", status=400)
+        text = body.decode("utf-8", errors="replace")
         try:
-            data = r.json()
+            data = json.loads(text)
         except ValueError:
-            data = r.text
-        if r.status_code >= 400:
-            return ToolResult(ok=False, error=str(data)[:500], status=r.status_code)
-        return ToolResult(ok=True, data=data, status=r.status_code)
+            data = text
+        if status >= 400:
+            return ToolResult(ok=False, error=str(data)[:500], status=status)
+        return ToolResult(ok=True, data=data, status=status)
+
+    async def _send(self, method: str, url: str, seconds: float, secret: str | None,
+                    kw: dict[str, Any]) -> tuple[int, bytes]:
+        first = httpx.URL(url).host
+        for _ in range(MAX_REDIRECTS + 1):
+            try:
+                await asyncio.to_thread(check_outbound_url, url, allow_private=self.allow_private)
+            except BadRequest as e:
+                raise Refused(f"blocked address {httpx.URL(url).host}: {e}", 403) from e
+            r = await self.client.send(self.client.build_request(method, url, timeout=seconds, **kw), stream=True)
+            try:
+                if r.is_redirect and r.headers.get("location"):
+                    url = str(r.url.join(r.headers["location"]))
+                    if r.status_code not in (307, 308):                # the body only follows a 307 or 308
+                        method, kw = "GET", {"headers": kw.get("headers", {})}
+                    kw = {k: v for k, v in kw.items() if k != "params"}  # the new address carries its own query
+                    if httpx.URL(url).host != first and secret:       # never hand the credential to another host
+                        kw["headers"] = {k: v for k, v in kw.get("headers", {}).items() if secret not in str(v)}
+                    continue
+                body = bytearray()
+                async for chunk in r.aiter_bytes():
+                    body += chunk
+                    if len(body) > MAX_RESPONSE_BYTES:
+                        raise Refused(f"the answer is bigger than {MAX_RESPONSE_BYTES // 1_000_000} MB", 502)
+                return r.status_code, bytes(body)
+            finally:
+                await r.aclose()
+        raise Refused(f"more than {MAX_REDIRECTS} redirects", 508)
+
+
+class Refused(Exception):
+    def __init__(self, message: str, status: int) -> None:
+        super().__init__(message)
+        self.status = status

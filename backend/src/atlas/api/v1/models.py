@@ -14,12 +14,11 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from atlas.api.deps import container, db, scoped
+from atlas.api.deps import DB, container, scoped
 from atlas.container import Container
 from atlas.core.errors import BadRequest
 from atlas.core.security import check_outbound_url
 from atlas.domain.models import Principal
-from atlas.infra.db.repositories import LlmProfileRepo
 from atlas.services import llm_onboarding as onboard
 
 router = APIRouter(prefix="/models", tags=["models"])
@@ -65,7 +64,7 @@ async def available(body: PresetBody, p: Principal = Depends(scoped("settings"))
 
 
 @router.post("/quick", status_code=201)
-async def quick(body: QuickBody, p: Principal = Depends(scoped("settings")), s: AsyncSession = Depends(db),
+async def quick(body: QuickBody, p: Principal = Depends(scoped("settings")), s: AsyncSession = DB,
                 c: Container = Depends(container)) -> dict[str, Any]:
     r = _check_params(c, body)
     pr = onboard.preset(body.preset)
@@ -115,13 +114,13 @@ async def ollama_delete(model: str, base_url: str = Query("http://localhost:1143
 
 
 @router.get("/openrouter/connect")
-async def openrouter_connect(p: Principal = Depends(scoped("settings")), s: AsyncSession = Depends(db),
+async def openrouter_connect(p: Principal = Depends(scoped("settings")), s: AsyncSession = DB,
                              c: Container = Depends(container)) -> dict[str, str]:
     return {"url": await onboard.openrouter_begin(s, p.user_id, c.settings.public_base_url)}
 
 
 @router.get("/openrouter/callback")
-async def openrouter_callback(state: str = Query(""), code: str = Query(""), s: AsyncSession = Depends(db),
+async def openrouter_callback(state: str = Query(""), code: str = Query(""), s: AsyncSession = DB,
                               c: Container = Depends(container)) -> HTMLResponse:
     try:
         user_id, key = await onboard.openrouter_finish(s, c.outbound, state, code)
@@ -148,24 +147,24 @@ class ProfileBody(BaseModel):
 
 
 @router.get("")
-async def list_profiles(p: Principal = Depends(scoped("settings")), s: AsyncSession = Depends(db),
+async def list_profiles(p: Principal = Depends(scoped("settings")), s: AsyncSession = DB,
                         c: Container = Depends(container)) -> list[dict[str, Any]]:
-    return [c.models.public(r) for r in await LlmProfileRepo(s, p.user_id).list()]
+    return await c.models.profiles(s, p.user_id)
 
 
 @router.post("", status_code=201)
 async def create_profile(body: ProfileBody, p: Principal = Depends(scoped("settings")),
-                         s: AsyncSession = Depends(db), c: Container = Depends(container)) -> dict[str, Any]:
+                         s: AsyncSession = DB, c: Container = Depends(container)) -> dict[str, Any]:
     return await c.models.create_profile(s, p.user_id, **body.model_dump())
 
 
 @router.post("/{profile_id}/test")
-async def test_profile(profile_id: str, p: Principal = Depends(scoped("settings")), s: AsyncSession = Depends(db),
+async def test_profile(profile_id: str, p: Principal = Depends(scoped("settings")), s: AsyncSession = DB,
                        c: Container = Depends(container)) -> dict[str, Any]:
     return await c.models.test_profile(s, p.user_id, profile_id)
 
 
 @router.delete("/{profile_id}", status_code=204)
-async def delete_profile(profile_id: str, p: Principal = Depends(scoped("settings")), s: AsyncSession = Depends(db),
+async def delete_profile(profile_id: str, p: Principal = Depends(scoped("settings")), s: AsyncSession = DB,
                          c: Container = Depends(container)) -> None:
     await c.models.delete_profile(s, p.user_id, profile_id)

@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from atlas.api.deps import container, db, scoped
+from atlas.api.deps import DB, container, scoped
 from atlas.container import Container
 from atlas.core.errors import BadRequest
 from atlas.domain.models import Principal
@@ -19,14 +19,14 @@ class ConnectBody(BaseModel):
 
 
 @router.get("")
-async def list_connections(p: Principal = Depends(scoped("settings")), s: AsyncSession = Depends(db),
+async def list_connections(p: Principal = Depends(scoped("settings")), s: AsyncSession = DB,
                            c: Container = Depends(container)) -> list[dict[str, Any]]:
     return await c.connections.list(s, p.user_id)
 
 
 @router.put("/{auth_ref}")
 async def connect(auth_ref: str, body: ConnectBody, p: Principal = Depends(scoped("settings")),
-                  s: AsyncSession = Depends(db), c: Container = Depends(container)) -> dict[str, str]:
+                  s: AsyncSession = DB, c: Container = Depends(container)) -> dict[str, str]:
     if body.token:
         await c.connections.add_token(s, p.user_id, auth_ref, body.token)
     elif body.nango_connection_id:
@@ -37,6 +37,6 @@ async def connect(auth_ref: str, body: ConnectBody, p: Principal = Depends(scope
 
 
 @router.delete("/{auth_ref}", status_code=204)
-async def disconnect(auth_ref: str, p: Principal = Depends(scoped("settings")), s: AsyncSession = Depends(db),
+async def disconnect(auth_ref: str, p: Principal = Depends(scoped("settings")), s: AsyncSession = DB,
                      c: Container = Depends(container)) -> None:
     await c.connections.remove(s, p.user_id, auth_ref)

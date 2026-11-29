@@ -19,18 +19,19 @@ from __future__ import annotations
 import html
 import time
 from typing import Any
+from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, Form, Query
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from atlas.api.deps import container, db, scoped
+from atlas.api.deps import DB, container, scoped
 from atlas.container import Container
 from atlas.core.errors import BadRequest, Forbidden
 from atlas.domain.models import Principal
-from atlas.infra.db.repositories import OAuthProviderRepo
-from atlas.services.oauth import OAuthError
+from atlas.services.mcp_auth import host_of, same_site
+from atlas.services.oauth import CLIENT_GONE, OAuthError
 
 router = APIRouter(tags=["vault"])
 
@@ -55,59 +56,50 @@ class ProviderBody(BaseModel):
 
 # ------------------------------------------------------------------ the user's vault
 @router.get("/vault")
-async def list_vault(p: Principal = Depends(scoped("settings")), s: AsyncSession = Depends(db),
+async def list_vault(p: Principal = Depends(scoped("settings")), s: AsyncSession = DB,
                      c: Container = Depends(container)) -> list[dict[str, Any]]:
     return await c.connections.list(s, p.user_id)
 
 
 @router.put("/vault/{app}")
 async def put_secret(app: str, body: SecretBody, p: Principal = Depends(scoped("settings")),
-                     s: AsyncSession = Depends(db), c: Container = Depends(container)) -> dict[str, Any]:
+                     s: AsyncSession = DB, c: Container = Depends(container)) -> dict[str, Any]:
     if body.expires_at is not None and body.expires_at <= time.time():
         raise BadRequest("expires_at is in the past")
     await c.connections.save(s, p.user_id, app, kind=body.kind, secret=body.secret.strip(), label=body.label,
                              expires_at=body.expires_at)
     await s.commit()
+    await c.assistant.reindex_after_connect(p.user_id, app)
     resumed = await c.assistant.resume_after_connect(p.user_id, app)
     return {"app": app, "status": "active", "resumed_runs": resumed}
 
 
 @router.delete("/vault/{app}", status_code=204)
-async def delete_secret(app: str, p: Principal = Depends(scoped("settings")), s: AsyncSession = Depends(db),
+async def delete_secret(app: str, p: Principal = Depends(scoped("settings")), s: AsyncSession = DB,
                         c: Container = Depends(container)) -> None:
     await c.connections.remove(s, p.user_id, app)
 
 
 @router.post("/vault/{app}/link")
-async def connect_link(app: str, p: Principal = Depends(scoped("settings")), s: AsyncSession = Depends(db),
+async def connect_link(app: str, p: Principal = Depends(scoped("settings")), s: AsyncSession = DB,
                        c: Container = Depends(container)) -> dict[str, Any]:
     how = "oauth" if app in await c.oauth.ready_providers(s) else "api_key"
     return {"app": app, "how": how, "connect_url": c.connections.link(p.user_id, app)}
 
 
 @router.get("/vault/providers")
-async def list_providers(p: Principal = Depends(scoped("settings")), s: AsyncSession = Depends(db),
+async def list_providers(p: Principal = Depends(scoped("settings")), s: AsyncSession = DB,
                          c: Container = Depends(container)) -> list[dict[str, Any]]:
-    ready = await c.oauth.ready_providers(s)
-    return [{"app": r.auth_ref, "name": r.display_name or r.auth_ref, "scopes": r.scopes, "sign_in_ready": r.auth_ref in ready}
-            for r in await OAuthProviderRepo(s).list()]
+    return await c.oauth.listed(s)
 
 
 @router.put("/vault/providers/{app}")
 async def put_provider(app: str, body: ProviderBody, p: Principal = Depends(scoped("settings")),
-                       s: AsyncSession = Depends(db), c: Container = Depends(container)) -> dict[str, Any]:
+                       s: AsyncSession = DB, c: Container = Depends(container)) -> dict[str, Any]:
     if "admin" not in p.scopes:
         raise Forbidden("only admins can set up sign-in for an app")
-    existing = await OAuthProviderRepo(s).get(app)
-    if existing is None and not (body.authorize_url and body.token_url):
-        raise BadRequest(f"no known sign-in endpoints for {app}: give authorize_url and token_url")
-    fields: dict[str, Any] = {"client_id": body.client_id}
-    if body.client_secret:
-        fields["client_secret_enc"] = c.cipher.encrypt(body.client_secret)
-    for k in ("authorize_url", "token_url", "refresh_url", "scopes", "display_name", "extra"):
-        if getattr(body, k) is not None:
-            fields[k] = getattr(body, k)
-    await OAuthProviderRepo(s).upsert(app, **fields)
+    await c.oauth.configure(s, app, client_id=body.client_id, client_secret=body.client_secret,
+                           **body.model_dump(exclude={"client_id", "client_secret"}))
     return {"app": app, "sign_in_ready": True}
 
 
@@ -121,14 +113,33 @@ def _page(title: str, body: str, ok: bool = True) -> HTMLResponse:
         status_code=200 if ok else 400)
 
 
+def _where_page(c: Container, provider: Any, go: str) -> HTMLResponse:
+    """Before an MCP server's sign-in: the server chose where its sign-in page is, so the person sees that site first
+    (a hostile server could name a look-alike of a real one)."""
+    at, server = host_of(provider.authorize_url), str(provider.extra.get("resource") or "")
+    warn = "" if same_site(provider.authorize_url, server) else (
+        f"<p style='color:#b3412e'><b>This is a different site from the server</b> ({html.escape(host_of(server))}). "
+        f"Only continue if you expected that.</p>")
+    here = ("<p style='color:#5a6577'>Finish signing in in this browser on this computer: the sign-in comes back to "
+            "Atlas here.</p>") if c.settings.mode == "local" else ""
+    return _page(f"Sign in to {provider.display_name}", (
+        f"<p>Atlas will send you to <b>{html.escape(at)}</b> to sign in. Check the address bar there before you "
+        f"type a password.</p>{warn}{here}"
+        f"<p><a href='{html.escape(go)}' style='display:inline-block;padding:8px 16px;background:#2f6fd6;color:#fff;"
+        f"border-radius:6px;text-decoration:none'>Continue to {html.escape(at)}</a></p>"))
+
+
 @router.get("/connect/{app}", response_model=None)
-async def connect_start(app: str, t: str = Query(...), s: AsyncSession = Depends(db),
+async def connect_start(app: str, t: str = Query(...), go: bool = False, s: AsyncSession = DB,
                         c: Container = Depends(container)) -> RedirectResponse | HTMLResponse:
     try:
         user_id = c.connections.verify_link(t, app)
     except PermissionError as e:
         return _page("Link expired", f"<p>{html.escape(str(e))}</p>", ok=False)
     if app in await c.oauth.ready_providers(s):
+        provider = await c.oauth.provider(s, app)
+        if app.startswith("mcp-") and provider is not None and not go:
+            return _where_page(c, provider, f"/v1/connect/{quote(app)}?{urlencode({'t': t, 'go': 'true'})}")
         return RedirectResponse(await c.oauth.begin(s, user_id, app), status_code=302)
     a = html.escape(app)
     return _page(f"Add your {a} API key", (
@@ -142,7 +153,7 @@ async def connect_start(app: str, t: str = Query(...), s: AsyncSession = Depends
 
 @router.post("/connect/{app}")
 async def connect_submit(app: str, t: str = Form(...), secret: str = Form(...), expires_days: str = Form(""),
-                         s: AsyncSession = Depends(db), c: Container = Depends(container)) -> HTMLResponse:
+                         s: AsyncSession = DB, c: Container = Depends(container)) -> HTMLResponse:
     try:
         user_id = c.connections.verify_link(t, app)
     except PermissionError as e:
@@ -151,20 +162,32 @@ async def connect_submit(app: str, t: str = Form(...), secret: str = Form(...), 
     await c.connections.save(s, user_id, app, kind="api_key", secret=secret.strip(),
                              expires_at=time.time() + days * 86400 if days else None)
     await s.commit()
+    await c.assistant.reindex_after_connect(user_id, app)
     resumed = await c.assistant.resume_after_connect(user_id, app)
     return _page(f"{app} connected", f"<p>Saved. {'Your request is continuing' if resumed else 'You can close this tab'}.</p>")
 
 
 @router.get("/oauth/callback")
 async def oauth_callback(state: str = Query(""), code: str = Query(""), error: str = Query(""),
-                         s: AsyncSession = Depends(db), c: Container = Depends(container)) -> HTMLResponse:
+                         s: AsyncSession = DB, c: Container = Depends(container)) -> HTMLResponse:
     if error or not code:
+        if error in CLIENT_GONE:
+            if await c.oauth.forget_registration(s, await c.oauth.started_by(s, state)):
+                return _page("Sign-in failed", "<p>The sign-in service no longer knows Atlas. Press Sign in again: "
+                                               "Atlas will register itself afresh.</p>", ok=False)
         return _page("Sign-in cancelled", f"<p>{html.escape(error or 'No code was returned.')}</p>", ok=False)
     try:
         user_id, app, tokens = await c.oauth.finish(s, state, code)
     except OAuthError as e:
-        return _page("Sign-in failed", f"<p>{html.escape(str(e))}</p>", ok=False)
+        again = e.code in CLIENT_GONE and await c.oauth.forget_registration(s, e.auth_ref)
+        hint = " Press Sign in again: Atlas will register itself afresh." if again else ""
+        return _page("Sign-in failed", f"<p>{html.escape(str(e))}{hint}</p>", ok=False)
     await c.connections.save_oauth(s, user_id, app, tokens)
     await s.commit()
+    servers = await c.assistant.reindex_after_connect(user_id, app)
     resumed = await c.assistant.resume_after_connect(user_id, app)
-    return _page(f"Signed in to {app}", f"<p>{'Your request is continuing.' if resumed else 'You can close this tab.'}</p>")
+    provider = await c.oauth.provider(s, app)
+    name = provider.display_name if provider else app
+    then = ("Your request is continuing." if resumed else
+            "Atlas is reading its tools now; you can close this tab." if servers else "You can close this tab.")
+    return _page(f"Signed in to {name}", f"<p>{then}</p>")

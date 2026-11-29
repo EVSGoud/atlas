@@ -7,9 +7,9 @@ background (atlas.library.manager). Results carry absolute paths, which chain in
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import Annotated, Any
 
-from atlas.infra.adapters.native import NativeRegistry, ToolError
+from atlas.infra.adapters.native import NativeRegistry, ToolError, arg, items, returns
 from atlas.library.manager import LibraryManager, LibraryUnavailable
 
 
@@ -41,12 +41,25 @@ def register(container) -> LibraryManager:  # type: ignore[no-untyped-def]
 
 
 def register_tools(reg: NativeRegistry, lazy: Any) -> None:
-    @reg.tool("library", "search", "Find files on this laptop by what is in them: photos by what they show, "
-              "documents and scans by their text, screenshots and receipts by the text in the image.",
-              capabilities=["search my files by content"], idempotent=True, postconditions=["nonempty:results"],
-              example_queries=["find the photo of my dog on the beach", "where is my lease agreement",
-                               "the screenshot with the wifi password", "receipt from the cafe"])
-    async def search(query: str, limit: int = 5):
+    @reg.tool(
+        "library", "search",
+        "Finds files by what is INSIDE them, in the folders the user added to the library: documents, PDFs and "
+        "scans by their text, photos by what they show, screenshots and receipts by the text in the image, audio "
+        "and video by what is said. Use it whenever the user describes a file's contents or asks a question a "
+        "document answers (a lease deposit, a receipt total); each result quotes the passage that matched. "
+        "Only the library's folders are searched (see 'library indexing status'). For a file whose NAME you "
+        "know, use 'find files by name'.",
+        capabilities=["search my files by content", "find a document about something", "answer from my documents"],
+        idempotent=True, postconditions=["nonempty:results"], ranked=True,
+        example_queries=["find the photo of my dog on the beach", "where is my lease agreement",
+                         "what's the security deposit in my lease", "the screenshot with the wifi password",
+                         "receipt from the cafe"],
+        input_examples=[{"query": "security deposit lease"}, {"query": "dog on the beach", "limit": 3}],
+        expected_output=returns(results=("array", "best matches first", items(
+            path="string", type="string", page="integer", match="string", matched_via="array", score="number"))))
+    async def search(query: Annotated[str, arg("What the file is about or contains, in plain words",
+                                              examples=["security deposit lease"])],
+                     limit: Annotated[int, arg("How many results to return", minimum=1, maximum=20)] = 5):
         lib = await asyncio.to_thread(lazy.get)
         out = await asyncio.to_thread(lib.search, query, max(1, min(int(limit), 20)))
         return {"results": [{
@@ -54,8 +67,18 @@ def register_tools(reg: NativeRegistry, lazy: Any) -> None:
             "match": r["best"]["text"].split(" › ", 1)[-1][:400], "matched_via": sorted(r["via"]),
             "score": r["score"]} for r in out["results"]]}
 
-    @reg.tool("library", "status", "How many files the local library has indexed, and what failed.",
-              capabilities=["library status"], idempotent=True)
+    @reg.tool(
+        "library", "status",
+        "Reports on the file library: how many files are indexed and searchable, which folders it covers, and "
+        "which files failed to index and why. Use it when the user asks whether their files are indexed or why "
+        "a search can't find something. It doesn't search; use 'search my files by content' for that.",
+        capabilities=["library indexing status", "library status"], idempotent=True,
+        example_queries=["are my files indexed yet", "why can't you find my file", "which folders are in the library"],
+        input_examples=[{}],
+        expected_output=returns(
+            files=("integer", "files indexed"), atoms=("integer", "searchable pieces (pages, frames, sections)"),
+            text_vectors=("integer", "text embeddings"), image_vectors=("integer", "image embeddings"),
+            roots=("array", "library folders"), failed=("array", "files that failed", items(path="string", error="string"))))
     async def status():
         lib = await asyncio.to_thread(lazy.get)
         st = await asyncio.to_thread(lib.stats)

@@ -12,10 +12,12 @@ models; the executor never sees anything else.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import time
 import uuid
 from collections.abc import Awaitable, Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,20 +29,60 @@ from atlas.domain.models import Principal
 from atlas.domain.session_cache import SessionToolCache
 from atlas.infra.adapters.base import UserVault
 from atlas.infra.adapters.http import HttpAdapter
-from atlas.infra.adapters.mcp import McpAdapter, McpServer
+from atlas.infra.adapters.mcp import McpAdapter
 from atlas.infra.adapters.native import NativeAdapter
-from atlas.infra.db.repositories import AuditTrail, McpServerRepo, MemoryRepo, RunRepo, RunSweep, SessionRepo
+from atlas.infra.db.repositories import AuditTrail, McpServerRepo, MemoryRepo, ResultRepo, RunRepo, RunSweep, SessionRepo
 from atlas.infra.llm.base import LLMError
 from atlas.services.conversation import recall
+from atlas.services.elicit import answer_for
 from atlas.services.executor import Run, RunContext
 from atlas.services.models import UserModels
+from atlas.services.onboarding import server_of
 from atlas.services.planner import OutOfScope, PlanningError
 from atlas.services.search.router import ToolRouter
 
 if TYPE_CHECKING:
-    from atlas.container import Container
+    import httpx
+
+    from atlas.core.changes import Changes
+    from atlas.core.config import Settings
+    from atlas.core.security import Cipher
+    from atlas.infra.adapters.mcp_local import LocalServers
+    from atlas.infra.adapters.native import NativeRegistry
+    from atlas.infra.db.session import Database
+    from atlas.infra.queue.jobs import JobQueue
+    from atlas.services.catalog import CatalogService
+    from atlas.services.connections import ConnectionService
+    from atlas.services.executor import Executor
+    from atlas.services.models import ModelService
+    from atlas.services.onboarding import OnboardingService
+    from atlas.services.planner import Planner
+    from atlas.services.policies import PolicyService
+    from atlas.services.search.tool_index import ToolIndex
 
 log = get_logger("atlas.assistant")
+
+
+class AssistantDeps(Protocol):
+    """What the assistant uses, and nothing more. The container provides it (container.py); the assistant reads these
+    when it uses them, not once at the start, because the queue and plugins' pinned tools are set up after it."""
+    settings: Settings
+    db: Database
+    cipher: Cipher
+    queue: JobQueue
+    changes: Changes
+    catalog: CatalogService
+    index: ToolIndex
+    policies: PolicyService
+    connections: ConnectionService
+    onboarding: OnboardingService
+    models: ModelService
+    planner: Planner
+    executor: Executor
+    natives: NativeRegistry
+    local_mcp: LocalServers | None
+    http_client: httpx.AsyncClient | None
+    pinned: list[str]
 
 HEARTBEAT_S = 30
 ABANDONED_S = 120              # a run with no heartbeat for this long has lost its worker
@@ -49,7 +91,7 @@ MAX_RECOVERIES = 3             # a run that keeps taking its worker down stops b
 
 
 class AssistantService:
-    def __init__(self, c: Container) -> None:
+    def __init__(self, c: AssistantDeps) -> None:
         self.c = c
 
     # ================================================================ context
@@ -61,13 +103,15 @@ class AssistantService:
         policy = await c.policies.engine_for(s, uid)
         router = ToolRouter(session=s, index=c.index, tools=tools, embedder=models.embedder, policy=policy,
                             principal=principal, version=await c.catalog.version(s))
-        servers = [McpServer(server_id=r.id, owner=uid, url=r.url, auth_ref=r.auth_ref)
-                   for r in await McpServerRepo(s, uid).list()]
+        servers = [server_of(r, c.cipher) for r in await McpServerRepo(s, uid).list()]
         if models.llm is None:
             raise BadRequest("no LLM configured: add an LLM profile in settings")
         return RunContext(
             principal=principal, tools=tools, router=router, policy=policy, llm=models.llm,
-            adapters={"native": NativeAdapter(c.natives), "http": HttpAdapter(c.http_client), "mcp": McpAdapter(servers)},
+            adapters={"native": NativeAdapter(c.natives),
+                      "mcp": McpAdapter(servers, allow_private=bool(c.settings.allow_private_endpoints),
+                                        local=c.local_mcp),
+                      "http": HttpAdapter(c.http_client, allow_private=bool(c.settings.allow_private_endpoints))},
             vault=await c.connections.vault(s, uid),
             on_tool_result=cache.record if cache else None)
 
@@ -79,6 +123,9 @@ class AssistantService:
         async with self.c.db.session() as s:
             uid = principal.user_id
             await SessionRepo(s, uid).opened(session_id, said)                  # also the ownership check
+            if await RunRepo(s, uid).busy(session_id):     # one thing at a time per chat; other chats are free
+                raise Conflict("Atlas is still working on a request in this chat. Let it finish, stop it, or start a "
+                               "new chat.")
             await RunRepo(s, uid).create(run_id, session_id, said, {"principal": principal.model_dump()})
             await AuditTrail(s, uid).add(run_id, session_id, [{"event": "message", "text": said, "flags": verdict.flags}])
             if not verdict.allowed:    # refused, and kept: it's part of the chat and of the record
@@ -94,18 +141,38 @@ class AssistantService:
     async def command(self, principal: Principal, run_id: str, action: str, payload: dict[str, Any],
                       *, wait: bool = False) -> dict[str, Any]:
         if action == "answer":
-            verdict = check_user_input(str(payload.get("text", "")))
-            if not verdict.allowed:
-                raise BadRequest(verdict.reason or "answer refused")
-            payload = {**payload, "text": verdict.text}
+            for value in [payload.get("text", ""), *(payload.get("fields") or {}).values()]:
+                verdict = check_user_input(str(value))
+                if not verdict.allowed:
+                    raise BadRequest(verdict.reason or "answer refused")
+            payload = {**payload, "text": check_user_input(str(payload.get("text", ""))).text}
+        live = self.c.executor.live
+        if action == "answer" and (q := live.question(run_id, principal.user_id)) is not None:
+            # a tool is waiting on this answer right now: it goes straight back to the call, which carries on
+            try:
+                got = answer_for(q, payload.get("text", ""), payload.get("fields"), bool(payload.get("decline")))
+            except ValueError as e:
+                raise BadRequest(str(e)) from e
+            if live.deliver(run_id, principal.user_id, got):
+                return await self.view(principal, run_id)
+        if action == "stop":                    # a stop while a tool waits: let the call go, then the run is stopped
+            live.deliver(run_id, principal.user_id, {"stop": True})
         async with self.c.db.session() as s:
             row = await RunRepo(s, principal.user_id).get(run_id)
             pending = (row.snapshot or {}).get("pending") or {}
+            asked = (pending.get("payload") or {}).get("elicitation")
+            if action == "answer" and asked and row.status == "waiting":
+                try:                            # checked here, while the person can still be told what's wrong
+                    answer_for(asked, payload.get("text", ""), payload.get("fields"), bool(payload.get("decline")))
+                except ValueError as e:
+                    raise BadRequest(str(e)) from e
             if action == "approve" and (row.status != "waiting" or pending.get("kind") != "approval"):
                 raise Conflict("run is not waiting for approval")
             if action == "answer" and (row.status != "waiting" or pending.get("kind") not in ("question", "connect")):
                 raise Conflict("run is not waiting for an answer")
-            if action == "undo" and row.status not in ("done", "cancelled", "failed", "expired"):
+            if action == "stop" and row.status != "waiting":
+                raise Conflict("only a request that's waiting on you can be stopped")
+            if action == "undo" and row.status not in ("done", "partial", "cancelled", "failed", "expired"):
                 raise Conflict("only finished runs can be undone")
             if action != "undo":
                 row.status = "running"                       # claim it so a double click can't enqueue twice
@@ -123,10 +190,12 @@ class AssistantService:
             out["goal"] = snap["plan"]["goal"]
             if snap["plan"].get("discovery"):
                 out["discovery"] = snap["plan"]["discovery"]
+            if snap["plan"].get("unsupported"):
+                out["unsupported"] = snap["plan"]["unsupported"]
             out["plan"] = [{"id": n["id"], "type": n["type"], "tool": n.get("tool"), "deps": n["deps"],
                             "state": snap.get("state", {}).get(n["id"])} for n in snap["plan"]["nodes"]]
         for key in ("tool_calls", "llm_calls", "notes", "reply", "loaded_tools", "errors", "undo_report",
-                    "missing", "discovery", "flags"):
+                    "missing", "discovery", "flags", "timings"):
             if snap.get(key):
                 out[key] = snap[key]
         out["can_undo"] = any(e.get("status") == "done" and e.get("compensate_tool") for e in snap.get("journal", []))
@@ -180,7 +249,8 @@ class AssistantService:
                     await s.rollback()
                     row = await RunRepo(s, principal.user_id).get(job["run_id"])
                     snap = dict(row.snapshot or {})
-                    snap.update(reply=f"Something went wrong: {e}", errors=[str(e)])
+                    snap.update(reply="Something went wrong, so this stopped. Nothing after that point was done.",
+                                errors=[str(e)])
                     await RunRepo(s, principal.user_id).save(job["run_id"], "failed", snap)
 
     async def _start(self, s: AsyncSession, principal: Principal, run_id: str) -> None:
@@ -198,28 +268,43 @@ class AssistantService:
         recoveries = (row.snapshot or {}).get("recoveries", 0)
         recalled = await recall(s, uid, row.session_id, run_id, ctx.llm)
         query = f"{recalled.last_request} {row.request}".strip()                # "send that to them" names nothing
+        t0 = time.perf_counter()
         fresh = [t.name for t in await ctx.router.search(query, k=c.settings.tool_budget)]
+        timings: dict[str, Any] = {"search_ms": round((time.perf_counter() - t0) * 1000), "llm": [], "tools": []}
+        llm_log = getattr(ctx.llm, "timings", None)
+        if isinstance(llm_log, list):
+            llm_log.clear()                    # recall above may have called the model; count from planning on
         loaded = cache.assemble(fresh)
         used_apps = {t.app for t in (ctx.tools.get(n) for n in cache.usage) if t}
         memory = await MemoryRepo(s, uid).all()
         await s.commit()                                           # don't hold a write lock while models think
         llm_before = ctx.llm.calls
+        t0 = time.perf_counter()
         try:
             plan = await c.planner.plan(ctx, row.request, memory, loaded=loaded, boost_apps=used_apps,
                                         history=recalled.prompt())
-        except OutOfScope as e:
-            await AuditTrail(s, uid).add(run_id, row.session_id, [{"event": "out_of_scope", "reply": e.reply()}])
-            await RunRepo(s, uid).save(run_id, "out_of_scope", {
-                "reply": e.reply(), "loaded_tools": loaded, "discovery": e.discovery,
-                "llm_calls": ctx.llm.calls - llm_before,
-                "missing": [{"need": g.need, "why": g.why, "closest": g.closest, "blocked": g.blocked} for g in e.gaps]})
+        except (OutOfScope, PlanningError) as e:
+            timings.update(planning_ms=round((time.perf_counter() - t0) * 1000), llm=list(llm_log or []))
+            if isinstance(e, OutOfScope):
+                await AuditTrail(s, uid).add(run_id, row.session_id, [{"event": "out_of_scope", "reply": e.reply()}])
+                await RunRepo(s, uid).save(run_id, "out_of_scope", {
+                    "reply": e.reply(), "loaded_tools": loaded, "discovery": e.discovery,
+                    "llm_calls": ctx.llm.calls - llm_before, "timings": timings,
+                    "missing": [{"need": g.need, "why": g.why, "closest": g.closest, "blocked": g.blocked}
+                                for g in e.gaps]})
+            else:
+                await AuditTrail(s, uid).add(run_id, row.session_id, [{"event": "plan_refused", "errors": e.errors}])
+                await RunRepo(s, uid).save(run_id, "failed", {"reply": "I couldn't make a safe plan for that.",
+                                                             "errors": e.errors, "loaded_tools": loaded,
+                                                             "timings": timings})
             return
-        except PlanningError as e:
-            await AuditTrail(s, uid).add(run_id, row.session_id, [{"event": "plan_refused", "errors": e.errors}])
-            await RunRepo(s, uid).save(run_id, "failed", {"reply": "I couldn't make a safe plan for that.",
-                                                         "errors": e.errors, "loaded_tools": loaded})
-            return
+        timings["planning_ms"] = round((time.perf_counter() - t0) * 1000)
         run = c.executor.start(principal, plan, row.session_id, memory, run_id=run_id)
+        run.notes += [f"Not done, no tool can do this yet: {u['need']}" for u in plan.unsupported]   # the answer says so
+        run.timings = {**timings, "llm": list(llm_log or [])}
+        if isinstance(llm_log, list):
+            llm: Any = ctx.llm
+            llm.timings = run.timings["llm"]                    # later calls land in the run
         run.llm_calls, run.recoveries = ctx.llm.calls - llm_before, recoveries
         run.audit.append({"event": "plan", "goal": plan.goal, "saw_history": plan.saw_history,
                           "steps": [{"id": n.id, "type": n.type.value, "tool": n.tool, "args": n.args, "deps": n.deps}
@@ -235,10 +320,13 @@ class AssistantService:
                       payload: dict[str, Any]) -> None:
         c, uid = self.c, principal.user_id
         row = await RunRepo(s, uid).get(run_id)
-        run = Run.restore(row.snapshot)
+        run = Run.restore(await _loaded(s, run_id, row.snapshot))
         cache = SessionToolCache.from_dict(await SessionRepo(s, uid).get_cache(row.session_id),
                                            pinned=list(c.pinned), budget=c.settings.tool_budget)
         ctx = await self.context(s, principal, await c.models.for_user(s, uid), cache)
+        llm: Any = ctx.llm
+        if isinstance(getattr(llm, "timings", None), list):
+            llm.timings = run.timings.setdefault("llm", [])
         await s.commit()
         extra: dict[str, Any] = {"loaded_tools": row.snapshot.get("loaded_tools", [])}
         ctx.checkpoint = self._checkpointer(extra)
@@ -249,7 +337,10 @@ class AssistantService:
             await c.executor.approve(run, ctx, reject_branches=payload.get("reject_branches") or [],
                                      cancel=bool(payload.get("cancel")), grant=payload.get("grant"))
         elif action == "answer":
-            await c.executor.answer(run, ctx, str(payload.get("text", "")))
+            await c.executor.answer(run, ctx, str(payload.get("text", "")), payload.get("fields"),
+                                    bool(payload.get("decline")))
+        elif action == "stop":
+            await c.executor.stop(run, ctx)
         elif action == "undo":
             extra["undo_report"] = await c.executor.undo(run, ctx)
         await self._save(s, run, ctx, cache, extra=extra)
@@ -260,7 +351,8 @@ class AssistantService:
 
         async def save(run: Run) -> None:
             async with lock, self.c.db.session() as s:
-                await RunRepo(s, run.principal.user_id).save(run.id, run.status, {**run.snapshot(), **extra})
+                await RunRepo(s, run.principal.user_id).save(run.id, run.status,
+                                                             await _stored(s, run.id, {**run.snapshot(), **extra}))
                 await AuditTrail(s, run.principal.user_id).add(run.id, run.session_id, run.drain_audit())
             self.c.changes.notify(run.id)
         return save
@@ -330,7 +422,7 @@ class AssistantService:
     async def _save(self, s: AsyncSession, run: Run, ctx: RunContext, cache: SessionToolCache,
                     extra: dict[str, Any]) -> None:
         uid = run.principal.user_id
-        await RunRepo(s, uid).save(run.id, run.status, {**run.snapshot(), **extra})
+        await RunRepo(s, uid).save(run.id, run.status, await _stored(s, run.id, {**run.snapshot(), **extra}))
         if run.status != "running" and run.reply:
             run.audit.append({"event": "reply", "status": run.status, "text": run.reply})
         await AuditTrail(s, uid).add(run.id, run.session_id, run.drain_audit())
@@ -361,6 +453,16 @@ class AssistantService:
                 resumed.append(row.id)
         return resumed
 
+    async def reindex_after_connect(self, user_id: str, auth_ref: str) -> list[str]:
+        """A credential was just saved: MCP servers that use it are read again (one that asked for sign-in gets its
+        tools now)."""
+        async with self.c.db.session() as s:
+            ids = [r.id for r in await McpServerRepo(s, user_id).list() if r.auth_ref == auth_ref]
+        for sid in ids:
+            await self.c.queue.enqueue({"type": "index_mcp", "key": f"mcp:{sid}", "server_id": sid,
+                                        "principal": Principal(user_id=user_id).model_dump()})
+        return ids
+
     async def _index_mcp(self, s: AsyncSession, principal: Principal, server_id: str) -> None:
         c, uid = self.c, principal.user_id
         row = await McpServerRepo(s, uid).get(server_id)
@@ -372,3 +474,35 @@ class AssistantService:
                                                 embedder=models.embedder)
         except Exception as e:  # status already recorded on the server row
             log.info("MCP server %s indexing ended with error: %s", server_id, e)
+
+
+STORED_ABOVE = 32_000          # characters of JSON: a result bigger than this is kept out of the run's snapshot
+
+
+async def _stored(s: AsyncSession, run_id: str, snap: dict[str, Any]) -> dict[str, Any]:
+    """The snapshot with each large result replaced by a reference to its row. A run is saved many times while it
+    works; a big file read would otherwise be rewritten (and re-encrypted) at every save. Unchanged results aren't
+    written again."""
+    out = dict(snap)
+    for section in ("outputs", "partial"):
+        values = dict(out.get(section) or {})
+        for key, value in values.items():
+            text = json.dumps(value, default=str)
+            if len(text) > STORED_ABOVE:
+                await ResultRepo(s).put(run_id, f"{section}.{key}", value, hashlib.sha256(text.encode()).hexdigest()[:32])
+                values[key] = {"$stored": f"{section}.{key}"}
+        out[section] = values
+    return out
+
+
+async def _loaded(s: AsyncSession, run_id: str, snap: dict[str, Any]) -> dict[str, Any]:
+    marked = any(isinstance(v, dict) and "$stored" in v for sec in ("outputs", "partial")
+                 for v in (snap.get(sec) or {}).values())
+    if not marked:
+        return snap
+    stored = await ResultRepo(s).all(run_id)
+    out = dict(snap)
+    for section in ("outputs", "partial"):
+        out[section] = {k: stored.get(v["$stored"]) if isinstance(v, dict) and "$stored" in v else v
+                        for k, v in (snap.get(section) or {}).items()}
+    return out

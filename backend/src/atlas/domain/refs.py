@@ -7,6 +7,14 @@ from typing import Any
 REF = re.compile(r"\$\{([a-zA-Z0-9_\-]+)((?:\.[a-zA-Z0-9_\-]+|\[\d+\])*)\}")
 
 
+FILLER = {"none", "null", "n/a", "na", "-", ""}   # what small models write in a field they mean to leave empty
+
+
+def no_loop(foreach: object) -> bool:
+    """`foreach: "none"` is a model saying "don't repeat this step", not a broken reference."""
+    return foreach is None or (isinstance(foreach, str) and foreach.strip().lower().rstrip(".") in FILLER)
+
+
 class RefError(Exception):
     pass
 

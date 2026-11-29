@@ -7,7 +7,7 @@ import logging
 import sys
 import time
 
-from atlas.domain.guardrails.patterns import redact
+from atlas.core.redact import redact
 
 request_id: contextvars.ContextVar[str] = contextvars.ContextVar("request_id", default="-")
 

@@ -14,6 +14,10 @@ async def _to_approval(client, container):
                           headers=me["headers"])
     assert r.status_code == 200, r.text
     body = r.json()
+    if body.get("pending", {}).get("step"):            # the repair's new email draft: written after reading output
+        assert "after reading earlier results" in body["pending"]["message"], body
+        body = (await client.post(f"/v1/runs/{body['run_id']}/approve?wait=true", json={},
+                                  headers=me["headers"])).json()
     assert body["status"] == "waiting" and body["pending"]["kind"] == "approval", body
     return me, body
 

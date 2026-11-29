@@ -13,10 +13,12 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from atlas.core.logging import get_logger
-from atlas.domain.guardrails.patterns import INVISIBLE_CHARS, find_injections, redact
+from atlas.domain.guardrails.output_guard import clean_text
+from atlas.domain.guardrails.patterns import find_injections, redact
 from atlas.infra.db import models as m
 from atlas.infra.db.repositories import AuditTrail, RunRepo, SessionRepo
 from atlas.infra.llm.base import LLM, LLMError, dumps
+from atlas.infra.llm.outputs import SummaryOut, structured
 from atlas.infra.llm.prompts import SUMMARY_SCHEMA, SUMMARY_SYSTEM
 
 log = get_logger("atlas.conversation")
@@ -26,17 +28,12 @@ FOLD_AT = 10                   # unsummarised turns that trigger a fold, so it i
 MAX_REQUEST_CHARS = 500
 MAX_REPLY_CHARS = 800
 MAX_SUMMARY_CHARS = 2000
-SETTLED = ("done", "failed", "cancelled", "out_of_scope", "expired")
-LEFT_OUT = "[left out: it looked like instructions]"
+SETTLED = ("done", "partial", "failed", "cancelled", "out_of_scope", "expired")
 
 
 def guarded(text: str, limit: int) -> str:
-    """Safe to show a model again: no secrets, no hidden characters, nothing that reads as an instruction."""
-    clean = redact(INVISIBLE_CHARS.sub("", text)).strip()
-    if find_injections(clean):
-        return LEFT_OUT
-    clean = clean.replace("<", "&lt;")         # can't close the fence it's inside
-    return clean if len(clean) <= limit else clean[:limit] + " …"
+    """Safe to show a model again: see clean_text."""
+    return clean_text(text, limit)
 
 
 @dataclass
@@ -97,12 +94,12 @@ async def recall(s: AsyncSession, user_id: str, session_id: str, run_id: str, ll
 async def _fold(llm: LLM, summary: str, turns: list[Turn]) -> str:
     """The new summary, or "" to keep the old one: older turns then just drop out of context until the next try."""
     try:
-        out = await llm.json(purpose="summary", system=SUMMARY_SYSTEM, schema=SUMMARY_SCHEMA, small=True,
-                             user=dumps({"summary_so_far": summary, "messages": [t.text() for t in turns]}))
+        out, _ = await structured(llm, SummaryOut, purpose="summary", system=SUMMARY_SYSTEM, schema=SUMMARY_SCHEMA,
+                                  small=True, user=dumps({"summary_so_far": summary, "messages": [t.text() for t in turns]}))
     except LLMError as e:
         log.warning("summarising a conversation failed: %s", e)
         return ""
-    text = redact(str(out.get("summary") or "")).strip()
+    text = redact(out.summary).strip()
     if not text or find_injections(text):
         log.warning("conversation summary rejected")
         return ""

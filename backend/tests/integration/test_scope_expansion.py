@@ -82,9 +82,9 @@ async def run(c, http, request: str, *plans: dict, deny: list[str] | None = None
 async def test_declared_gap_is_found_in_the_registry_and_used(app):
     c, http = app
     converted.clear()
-    first = {"goal": "editable agenda", "nodes": [SEARCH],
-             "missing": [{"need": "convert a PDF to a Word document", "why": "the user wants an editable agenda"}]}
-    second = {"goal": "editable agenda", "nodes": [SEARCH, CONVERT]}
+    first = {"needs": [{"outcome": "the agenda as an editable Word document", "tool": "none"}],
+             "goal": "editable agenda", "nodes": [SEARCH]}
+    second = {"needs": [], "goal": "editable agenda", "nodes": [SEARCH, CONVERT]}
     body, trace, llm = await run(c, http, "Find the agenda PDF and make it editable", first, second)
     assert body["status"] == "done", body
     assert {n["id"]: n["tool"] for n in body["plan"]} == {"n1": "gmail__search_messages", "n2": "docs__pdf_to_word"}
@@ -96,7 +96,7 @@ async def test_declared_gap_is_found_in_the_registry_and_used(app):
 async def test_off_menu_capability_is_expanded_not_bound_to_the_nearest_menu_tool(app):
     c, http = app
     converted.clear()
-    plan = {"goal": "editable agenda", "nodes": [SEARCH, CONVERT]}            # names it without declaring a gap
+    plan = {"needs": [], "goal": "editable agenda", "nodes": [SEARCH, CONVERT]}            # names it without declaring a gap
     body, _, llm = await run(c, http, "Find the agenda PDF and make it editable", plan, dict(plan))
     assert body["status"] == "done", body
     assert body["discovery"]["gaps"][0]["need"] == "convert pdf to word"
@@ -104,20 +104,30 @@ async def test_off_menu_capability_is_expanded_not_bound_to_the_nearest_menu_too
     assert len(llm.log) == 2
 
 
-async def test_truly_out_of_scope_gets_an_honest_answer(app):
+async def test_no_tool_yet_gets_an_honest_answer_after_looking_further(app):
     c, http = app
-    refuse = {"goal": "book a table", "nodes": [], "out_of_scope": "booking restaurants needs a reservation service"}
-    body, _, llm = await run(c, http, "Book me a table for two at 8pm", refuse, dict(refuse))
+    gap = {"needs": [{"outcome": "a table for two booked at 8pm", "tool": "none"}], "goal": "book a table", "nodes": []}
+    body, _, llm = await run(c, http, "Book me a table for two at 8pm", gap, dict(gap))
     assert body["status"] == "out_of_scope", body
-    assert body["reply"].startswith("I can't do this yet: booking restaurants")
+    assert body["reply"].startswith("I can't do all of this yet") and "a table for two booked at 8pm" in body["reply"]
     assert len(llm.log) == 2                                                  # it did look further once
     assert body["missing"][0]["closest"]                                       # and offers what's nearest
     assert "plan" not in body and body.get("tool_calls") is None
 
 
+async def test_never_possible_looks_once_more_then_says_so_plainly(app):
+    c, http = app
+    never = {"needs": [{"outcome": "the rent paid", "tool": "none"}], "goal": "pay rent", "nodes": [],
+             "out_of_scope": "Atlas doesn't move money"}
+    body, _, llm = await run(c, http, "Pay my rent", never, dict(never))
+    assert body["status"] == "out_of_scope", body
+    assert body["reply"] == "I can't do this: Atlas doesn't move money."
+    assert len(llm.log) == 2 and not body.get("missing")
+
+
 async def test_tool_hidden_by_policy_is_named_in_the_answer(app):
     c, http = app
-    gap = {"goal": "destroy file", "nodes": [], "missing": [{"need": "shred a file permanently", "why": "old tax return"}]}
+    gap = {"needs": [{"outcome": "shred a file permanently", "tool": "none"}], "goal": "destroy file", "nodes": []}
     body, _, _ = await run(c, http, "Shred my old tax return", gap, dict(gap), deny=["files__shred*"])
     assert body["status"] == "out_of_scope", body
     assert "files__shred" in body["missing"][0]["blocked"]
@@ -126,7 +136,7 @@ async def test_tool_hidden_by_policy_is_named_in_the_answer(app):
 
 async def test_unrelated_nearest_tool_never_binds_silently(app):
     c, http = app
-    plan = {"goal": "groceries", "nodes": [{"id": "n1", "type": "tool", "capability": "order groceries online",
+    plan = {"needs": [], "goal": "groceries", "nodes": [{"id": "n1", "type": "tool", "capability": "order groceries online",
                                             "args": {"items": ["milk"]}}]}
     body, _, llm = await run(c, http, "Order milk and eggs online", plan, dict(plan))
     assert body["status"] == "out_of_scope", body

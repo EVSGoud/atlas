@@ -27,6 +27,7 @@ class Vault(Protocol):
     def connect_url(self, user_id: str, auth_ref: str) -> str: ...
     def how_to_connect(self, auth_ref: str) -> str: ...
     def reject(self, auth_ref: str, reason: str) -> None: ...
+    def want_more(self, auth_ref: str, scopes: str) -> None: ...
 
 
 class UserVault:
@@ -45,6 +46,7 @@ class UserVault:
         self._link = link
         self.rejected: dict[str, str] = {}
         self.used: dict[str, float] = {}
+        self.wants: dict[str, str] = {}          # access a service asked for that the sign-in doesn't have
 
     def _check(self, user_id: str) -> None:
         if user_id != self.user_id:
@@ -77,6 +79,11 @@ class UserVault:
         """The API refused this credential (401): stop using it for the rest of the run."""
         self._secrets.pop(auth_ref, None)
         self.rejected[auth_ref] = reason
+
+    def want_more(self, auth_ref: str, scopes: str) -> None:
+        """The service said the sign-in works but needs more access (insufficient_scope): the next sign-in asks for
+        it. Renewing the token wouldn't help, since a renewed token has the same access."""
+        self.wants[auth_ref] = " ".join(dict.fromkeys((self.wants.get(auth_ref, "") + " " + scopes).split()))
 
 
 @dataclass

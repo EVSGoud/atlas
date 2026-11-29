@@ -9,11 +9,11 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from atlas.api.deps import RateLimiter, container, db, limiter, scoped
+from atlas.api.deps import DB, RateLimiter, container, limiter, scoped
 from atlas.api.streams import event_stream
 from atlas.container import Container
 from atlas.domain.models import Principal
-from atlas.infra.db.repositories import RunRepo
+from atlas.services.flow import flow
 
 router = APIRouter(tags=["chat"])
 
@@ -31,6 +31,9 @@ class ApproveBody(BaseModel):
 
 class AnswerBody(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
+    # a tool's own question (a small form): each field's answer, or a no to the whole question
+    fields: dict[str, str | int | float | bool] | None = Field(default=None, max_length=20)
+    decline: bool = False
 
 
 @router.post("/chat")
@@ -41,9 +44,9 @@ async def chat(body: ChatBody, wait: bool = False, p: Principal = Depends(scoped
 
 
 @router.get("/runs")
-async def list_runs(p: Principal = Depends(scoped("runs")), s: AsyncSession = Depends(db)) -> list[dict[str, Any]]:
-    return [{"run_id": r.id, "session_id": r.session_id, "status": r.status, "request": r.request, "created_at": r.created_at}
-            for r in await RunRepo(s, p.user_id).list()]
+async def list_runs(p: Principal = Depends(scoped("runs")), s: AsyncSession = DB,
+                    c: Container = Depends(container)) -> list[dict[str, Any]]:
+    return await c.chats.runs(s, p.user_id)
 
 
 @router.get("/runs/{run_id}")
@@ -51,7 +54,7 @@ async def get_run(run_id: str, p: Principal = Depends(scoped("runs")), c: Contai
     return await c.assistant.view(p, run_id)
 
 
-SETTLED = {"done", "failed", "cancelled", "out_of_scope", "refused", "expired"}
+SETTLED = {"done", "partial", "failed", "cancelled", "out_of_scope", "refused", "expired"}
 
 
 @router.get("/runs/{run_id}/events")
@@ -71,6 +74,12 @@ async def run_events(run_id: str, request: Request, p: Principal = Depends(scope
     return event_stream(request, read, lambda: c.changes.wait(run_id, 2.0), finished)
 
 
+@router.get("/runs/{run_id}/flow")
+async def get_flow(run_id: str, p: Principal = Depends(scoped("runs")), s: AsyncSession = DB) -> dict[str, Any]:
+    """The run as a graph: its steps, what passed between them, and each step's arguments, result and decisions."""
+    return await flow(s, p.user_id, run_id)
+
+
 @router.get("/runs/{run_id}/trace")
 async def get_trace(run_id: str, p: Principal = Depends(scoped("runs")),
                     c: Container = Depends(container)) -> list[dict[str, Any]]:
@@ -87,6 +96,14 @@ async def approve(run_id: str, body: ApproveBody, wait: bool = False, p: Princip
 async def answer(run_id: str, body: AnswerBody, wait: bool = False, p: Principal = Depends(scoped("runs")),
                  c: Container = Depends(container)) -> dict[str, Any]:
     return await c.assistant.command(p, run_id, "answer", body.model_dump(), wait=wait)
+
+
+@router.post("/runs/{run_id}/stop")
+async def stop(run_id: str, wait: bool = False, p: Principal = Depends(scoped("runs")),
+               c: Container = Depends(container)) -> dict[str, Any]:
+    """Stop a request that's waiting on you (an approval, a question, a sign-in); what it changed is undone where
+    it can be. It frees the chat for a new request."""
+    return await c.assistant.command(p, run_id, "stop", {}, wait=wait)
 
 
 @router.post("/runs/{run_id}/undo")

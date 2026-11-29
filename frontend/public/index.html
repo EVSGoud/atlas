@@ -93,8 +93,42 @@
       <header class="view-head"><h2>Tools</h2><span id="tools-count" class="muted small"></span></header>
       <div class="tabs" id="tools-tabs">
         <button type="button" data-tab="apps" class="active">Apps</button>
+        <button type="button" data-tab="servers">Servers</button>
         <button type="button" data-tab="registry">Registry</button>
         <button type="button" data-tab="add">Add a tool</button>
+      </div>
+
+      <div id="tools-pane-servers" class="pane" hidden>
+        <p class="lede">MCP servers are other programs and services that bring their own tools. Atlas reads their tools into the registry, and calls them over MCP when a plan needs one.</p>
+        <div class="panel">
+          <div class="row spread"><h3>Your servers</h3><button id="srv-reload" type="button" class="ghost small">Refresh list</button></div>
+          <div id="srv-list" class="list"></div>
+        </div>
+        <div class="panel">
+          <h3>Find a server</h3>
+          <p class="muted small">From the official MCP Registry. Anyone can publish there, so check who published a server and where its code lives before you add it.</p>
+          <form id="srv-search" class="search-bar">
+            <span class="search-icon" id="srv-search-icon"></span>
+            <input id="srv-q" type="search" placeholder="e.g. “notion”, “github”, “fetch”, “weather”">
+          </form>
+          <div id="srv-results" class="list"></div>
+        </div>
+        <details class="panel disclosure srv-manual">
+          <summary>Add one by hand</summary>
+          <form id="srv-add-remote" class="form-grid" autocomplete="off">
+            <h3>A server at an address</h3>
+            <label>Name<input id="srv-r-app" required placeholder="notes" pattern="[a-z][a-z0-9_]{1,31}" title="Lowercase letters, digits and underscores"></label>
+            <label>Address<input id="srv-r-url" required type="url" placeholder="https://mcp.example.com/mcp"></label>
+            <div class="row"><button type="submit">Add</button></div>
+          </form>
+          <form id="srv-add-local" class="form-grid" autocomplete="off">
+            <h3>A program on this computer</h3>
+            <label>Name<input id="srv-l-app" required placeholder="fetch" pattern="[a-z][a-z0-9_]{1,31}" title="Lowercase letters, digits and underscores"></label>
+            <label class="wide">Command<input id="srv-l-cmd" class="mono" required placeholder="uvx mcp-server-fetch"></label>
+            <label class="wide">Environment variables (optional, one per line: NAME=value)<textarea id="srv-l-env" class="mono" rows="2" placeholder="API_KEY=…"></textarea></label>
+            <div class="row"><button type="submit">Review and add</button></div>
+          </form>
+        </details>
       </div>
 
       <div id="tools-pane-apps" class="pane">

@@ -2,7 +2,7 @@
 
     hit@1    the top result is right
     hit@5    in the first five
-    hit@12   in the planner's default menu (ATLAS_TOOL_BUDGET = 12): the planner can see it at once
+    hit@12   in the first twelve (the old menu size, kept as the comparison point; the menu is now 25)
     MRR      mean reciprocal rank (1.0 = always first)
 
 A miss beyond 12 isn't fatal (scope expansion searches again with the planner's words for the
