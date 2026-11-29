@@ -296,6 +296,28 @@
         <p id="setup-msg" class="small"></p>
       </form>
       <div id="ollama" class="panel"></div>
+      <form id="prefs-form" class="panel form-grid">
+        <h3>Speed and cost</h3>
+        <p class="muted small wide">On a free or rate-limited model, fewer tools per request and descriptions in the background keep things quick.</p>
+        <label for="prefs-tools">Tools per request <span class="muted small" id="prefs-tools-out"></span>
+          <input id="prefs-tools" type="range" step="1"></label>
+        <p class="muted small wide">How many tools the planner sees for each request. Fewer is faster and uses less of your model quota; more finds unusual tools more often. If none fits, Atlas still looks further before giving up.</p>
+        <label for="prefs-enrich">Better tool descriptions when you add a server
+          <select id="prefs-enrich">
+            <option value="background">In the background (tools work at once)</option>
+            <option value="now">Right away (adding waits for the model)</option>
+            <option value="off">Off (use the server's own words)</option>
+          </select></label>
+        <label for="prefs-tokens">Model budget per request
+          <select id="prefs-tokens">
+            <option value="50000">50,000 tokens (small requests)</option>
+            <option value="150000">150,000 tokens</option>
+            <option value="300000">300,000 tokens</option>
+            <option value="600000">600,000 tokens (long multi-step requests)</option>
+          </select></label>
+        <div class="row"><button type="submit">Save</button><button id="prefs-reset" type="button" class="ghost">Back to defaults</button></div>
+        <p id="prefs-msg" class="small" role="status"></p>
+      </form>
     </section>
 
     <!-- Account -->

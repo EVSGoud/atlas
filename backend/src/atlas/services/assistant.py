@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -36,6 +37,7 @@ from atlas.infra.llm.base import LLMError
 from atlas.services.conversation import recall
 from atlas.services.elicit import answer_for
 from atlas.services.executor import Run, RunContext
+from atlas.services.mcp_auth import provider_ref
 from atlas.services.models import UserModels
 from atlas.services.onboarding import server_of
 from atlas.services.planner import OutOfScope, PlanningError
@@ -58,6 +60,7 @@ if TYPE_CHECKING:
     from atlas.services.onboarding import OnboardingService
     from atlas.services.planner import Planner
     from atlas.services.policies import PolicyService
+    from atlas.services.preferences import PreferenceService
     from atlas.services.search.tool_index import ToolIndex
 
 log = get_logger("atlas.assistant")
@@ -74,6 +77,7 @@ class AssistantDeps(Protocol):
     catalog: CatalogService
     index: ToolIndex
     policies: PolicyService
+    preferences: PreferenceService
     connections: ConnectionService
     onboarding: OnboardingService
     models: ModelService
@@ -160,6 +164,10 @@ class AssistantService:
         async with self.c.db.session() as s:
             row = await RunRepo(s, principal.user_id).get(run_id)
             pending = (row.snapshot or {}).get("pending") or {}
+            if pending.get("kind") == "sign_in" and row.status == "waiting":
+                await self._sign_in_command(s, row, action)
+                await s.commit()
+                return await self.view(principal, run_id)
             asked = (pending.get("payload") or {}).get("elicitation")
             if action == "answer" and asked and row.status == "waiting":
                 try:                            # checked here, while the person can still be told what's wrong
@@ -240,6 +248,8 @@ class AssistantService:
                     await self._recover(s, principal, job["run_id"])
                 elif job["type"] == "index_mcp":
                     await self._index_mcp(s, principal, job["server_id"])
+                elif job["type"] == "enrich_mcp":
+                    await self._enrich_mcp(s, principal, job["server_id"], job.get("names") or [])
                 else:
                     await self._resume(s, principal, job["run_id"], job["type"], job.get("payload") or {})
             except Exception as e:  # never leave a run stuck in "running"
@@ -260,8 +270,13 @@ class AssistantService:
         await s.commit()
         row = await RunRepo(s, uid).get(run_id)
         c.changes.notify(run_id)
+        named, unsigned = await self._unsigned_servers(s, uid, row.request)
+        if named:                      # its tools can't be seen until then: sign in first, then plan
+            await self._wait_for_sign_in(s, principal, row, named)
+            return
+        prefs = await c.preferences.get(s, uid)                    # this person's speed and cost settings
         cache = SessionToolCache.from_dict(await SessionRepo(s, uid).get_cache(row.session_id),
-                                           pinned=list(c.pinned), budget=c.settings.tool_budget)
+                                           pinned=list(c.pinned), budget=prefs.tool_budget)
         models = await c.models.for_user(s, uid)
         ctx = await self.context(s, principal, models, cache)
         cache.next_turn()
@@ -269,7 +284,7 @@ class AssistantService:
         recalled = await recall(s, uid, row.session_id, run_id, ctx.llm)
         query = f"{recalled.last_request} {row.request}".strip()                # "send that to them" names nothing
         t0 = time.perf_counter()
-        fresh = [t.name for t in await ctx.router.search(query, k=c.settings.tool_budget)]
+        fresh = [t.name for t in await ctx.router.search(query, k=prefs.tool_budget)]
         timings: dict[str, Any] = {"search_ms": round((time.perf_counter() - t0) * 1000), "llm": [], "tools": []}
         llm_log = getattr(ctx.llm, "timings", None)
         if isinstance(llm_log, list):
@@ -286,9 +301,15 @@ class AssistantService:
         except (OutOfScope, PlanningError) as e:
             timings.update(planning_ms=round((time.perf_counter() - t0) * 1000), llm=list(llm_log or []))
             if isinstance(e, OutOfScope):
-                await AuditTrail(s, uid).add(run_id, row.session_id, [{"event": "out_of_scope", "reply": e.reply()}])
+                reply = e.reply()
+                if unsigned:           # maybe one of these could: say so, rather than just "no tool can"
+                    names = ", ".join(r.app for r in unsigned)
+                    reply += (f"\n\nYou've added {names}, but {'they need' if len(unsigned) > 1 else 'it needs'} you to "
+                              "sign in before I can see what it can do. Sign in from Tools → Servers, or mention it by "
+                              "name and I'll ask you to.")
+                await AuditTrail(s, uid).add(run_id, row.session_id, [{"event": "out_of_scope", "reply": reply}])
                 await RunRepo(s, uid).save(run_id, "out_of_scope", {
-                    "reply": e.reply(), "loaded_tools": loaded, "discovery": e.discovery,
+                    "reply": reply, "loaded_tools": loaded, "discovery": e.discovery,
                     "llm_calls": ctx.llm.calls - llm_before, "timings": timings,
                     "missing": [{"need": g.need, "why": g.why, "closest": g.closest, "blocked": g.blocked}
                                 for g in e.gaps]})
@@ -300,6 +321,7 @@ class AssistantService:
             return
         timings["planning_ms"] = round((time.perf_counter() - t0) * 1000)
         run = c.executor.start(principal, plan, row.session_id, memory, run_id=run_id)
+        run.max_tokens = prefs.max_tokens
         run.notes += [f"Not done, no tool can do this yet: {u['need']}" for u in plan.unsupported]   # the answer says so
         run.timings = {**timings, "llm": list(llm_log or [])}
         if isinstance(llm_log, list):
@@ -316,13 +338,92 @@ class AssistantService:
         await c.executor.advance(run, ctx)
         await self._save(s, run, ctx, cache, extra={"loaded_tools": loaded})
 
+    # ================================================================ servers waiting for sign-in
+    # A server like Notion's refuses even to list its tools until you sign in, so nothing can plan with it. A request
+    # that names one waits for the sign-in instead of failing, and is planned once the server's tools have been read.
+    @staticmethod
+    async def _unsigned_servers(s: AsyncSession, user_id: str, request: str) -> tuple[list[Any], list[Any]]:
+        """The person's servers still waiting for sign-in that the request names, and all of them."""
+        unsigned = [r for r in await McpServerRepo(s, user_id).list() if r.status == "needs_sign_in"]
+        said = request.lower().replace("_", " ")
+        named = [r for r in unsigned if re.search(rf"\b{re.escape(r.app.lower().replace('_', ' '))}\b", said)]
+        return named, unsigned
+
+    async def _wait_for_sign_in(self, s: AsyncSession, principal: Principal, row: Any, servers: list[Any]) -> None:
+        names = " and ".join(r.app for r in servers)
+        payload = {"message": f"{names} {'need' if len(servers) > 1 else 'needs'} you to sign in before I can use "
+                              f"{'them' if len(servers) > 1 else 'it'}. Sign in, and I'll carry on with this request.",
+                   "servers": [{"id": r.id, "app": r.app} for r in servers],
+                   "apps": [provider_ref(r.id) for r in servers]}
+        snap = {"principal": principal.model_dump(), "recoveries": (row.snapshot or {}).get("recoveries", 0),
+                "status": "waiting", "pending": {"kind": "sign_in", "node": "", "payload": payload}}
+        await RunRepo(s, principal.user_id).save(row.id, "waiting", snap)
+        await AuditTrail(s, principal.user_id).add(row.id, row.session_id, [
+            {"event": "waiting_for_sign_in", "servers": [r.app for r in servers]}])
+        await s.commit()
+
+    async def _plan_again(self, s: AsyncSession, row: Any) -> bool:
+        """A run waiting for sign-in, planned now if every server it waits for has its tools. False if one doesn't."""
+        uid = row.user_id
+        ids = [x["id"] for x in (row.snapshot or {}).get("pending", {}).get("payload", {}).get("servers", [])]
+        ready = {r.id for r in await McpServerRepo(s, uid).list() if r.status == "ready"}
+        if not set(ids) <= ready or not await RunRepo(s, uid).claim(row.id, "waiting", "queued"):
+            return False
+        snap = row.snapshot or {}
+        await RunRepo(s, uid).save(row.id, "queued", {"principal": snap.get("principal"),
+                                                      "recoveries": snap.get("recoveries", 0)})
+        await s.commit()
+        await self.c.queue.enqueue({"type": "start", "key": row.id, "job_id": f"{row.id}:start:{uuid.uuid4().hex[:6]}",
+                                    "run_id": row.id, "principal": snap.get("principal") or {"user_id": uid}})
+        return True
+
+    async def _after_tools_read(self, user_id: str, server_id: str) -> None:
+        async with self.c.db.session() as s:
+            for row in await RunRepo(s, user_id).waiting():
+                pending = (row.snapshot or {}).get("pending") or {}
+                waits_for = [x["id"] for x in (pending.get("payload") or {}).get("servers", [])]
+                if pending.get("kind") == "sign_in" and server_id in waits_for and await self._plan_again(s, row):
+                    log.info("run %s: %s is signed in, planning it now", row.id, server_id)
+                    self.c.changes.notify(row.id)
+
+    async def _signed_in(self, user_id: str, run_id: str, auth_ref: str) -> None:
+        """The sign-in for a server this request waits for just arrived: the chat says so straight away."""
+        async with self.c.db.session() as s:
+            row = await RunRepo(s, user_id).get(run_id)
+            snap = dict(row.snapshot or {})
+            payload = dict(snap["pending"]["payload"])
+            done = set(payload.get("signed_in") or []) | {auth_ref}
+            left = [x["app"] for x in payload["servers"] if provider_ref(x["id"]) not in done]
+            names = [x["app"] for x in payload["servers"] if provider_ref(x["id"]) in done]
+            payload["signed_in"] = sorted(done)
+            payload["message"] = (f"Signed in to {' and '.join(names)} ✓. Reading {'their' if len(names) > 1 else 'its'} "
+                                  "tools, then I'll carry on with your request." if not left else
+                                  f"Signed in to {' and '.join(names)} ✓. Now sign in to {' and '.join(left)}.")
+            snap["pending"] = {**snap["pending"], "payload": payload}
+            await RunRepo(s, user_id).save(run_id, "waiting", snap)
+            await AuditTrail(s, user_id).add(run_id, row.session_id, [{"event": "signed_in", "auth_ref": auth_ref}])
+        self.c.changes.notify(run_id)
+
+    async def _sign_in_command(self, s: AsyncSession, row: Any, action: str) -> None:
+        """Stop, or "I've signed in", on a run waiting for sign-in. It has no plan yet, so the executor isn't involved."""
+        servers = row.snapshot["pending"]["payload"]["servers"]
+        if action == "stop":
+            snap = {**row.snapshot, "status": "cancelled", "pending": None, "reply": "Stopped. Nothing was done."}
+            await RunRepo(s, row.user_id).save(row.id, "cancelled", snap)
+        elif action == "answer":
+            if not await self._plan_again(s, row):
+                raise BadRequest(f"{' and '.join(x['app'] for x in servers)} isn't signed in yet: press Sign in first")
+        else:
+            raise Conflict("this request is waiting for you to sign in")
+        self.c.changes.notify(row.id)
+
     async def _resume(self, s: AsyncSession, principal: Principal, run_id: str, action: str,
                       payload: dict[str, Any]) -> None:
         c, uid = self.c, principal.user_id
         row = await RunRepo(s, uid).get(run_id)
         run = Run.restore(await _loaded(s, run_id, row.snapshot))
-        cache = SessionToolCache.from_dict(await SessionRepo(s, uid).get_cache(row.session_id),
-                                           pinned=list(c.pinned), budget=c.settings.tool_budget)
+        cache = SessionToolCache.from_dict(await SessionRepo(s, uid).get_cache(row.session_id), pinned=list(c.pinned),
+                                           budget=(await c.preferences.get(s, uid)).tool_budget)
         ctx = await self.context(s, principal, await c.models.for_user(s, uid), cache)
         llm: Any = ctx.llm
         if isinstance(getattr(llm, "timings", None), list):
@@ -447,7 +548,10 @@ class AssistantService:
             snap = row.snapshot or {}
             pending = snap.get("pending") or {}
             apps = (pending.get("payload") or {}).get("apps") or [(pending.get("payload") or {}).get("app")]
-            if pending.get("kind") == "connect" and auth_ref in apps:
+            if pending.get("kind") == "sign_in" and auth_ref in apps:
+                await self._signed_in(user_id, row.id, auth_ref)  # planned once its tools are read (_after_tools_read)
+                resumed.append(row.id)
+            elif pending.get("kind") == "connect" and auth_ref in apps:
                 principal = Principal(**snap["principal"])
                 await self.command(principal, row.id, "answer", {"text": f"I connected {auth_ref}."})
                 resumed.append(row.id)
@@ -469,11 +573,25 @@ class AssistantService:
         vault = await c.connections.vault(s, uid)
         headers = vault.auth_headers(uid, row.auth_ref) if row.auth_ref and vault.is_connected(uid, row.auth_ref) else {}
         models = await c.models.for_user(s, uid)
+        mode = (await c.preferences.get(s, uid)).enrich
         try:
-            await c.onboarding.index_mcp_server(s, uid, server_id, headers=headers, llm=models.llm,
-                                                embedder=models.embedder)
+            report = await c.onboarding.index_mcp_server(s, uid, server_id, headers=headers, llm=models.llm,
+                                                         embedder=models.embedder, enrich_mode=mode)
         except Exception as e:  # status already recorded on the server row
             log.info("MCP server %s indexing ended with error: %s", server_id, e)
+            return
+        await s.commit()
+        await self._after_tools_read(uid, server_id)          # requests that waited for its sign-in go ahead
+        if report.get("enrich_later"):                         # better descriptions, now that the tools work
+            await c.queue.enqueue({"type": "enrich_mcp", "key": f"enrich:{server_id}", "server_id": server_id,
+                                   "names": report["enrich_later"], "principal": principal.model_dump()})
+
+    async def _enrich_mcp(self, s: AsyncSession, principal: Principal, server_id: str, names: list[str]) -> None:
+        models = await self.c.models.for_user(s, principal.user_id)
+        await s.commit()
+        done = await self.c.onboarding.enrich_later(self.c.db, principal.user_id, server_id, names, llm=models.llm,
+                                                    embedder=models.embedder)
+        log.info("MCP server %s: better descriptions for %d of %d tools", server_id, done, len(names))
 
 
 STORED_ABOVE = 32_000          # characters of JSON: a result bigger than this is kept out of the run's snapshot

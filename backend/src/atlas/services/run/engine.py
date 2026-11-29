@@ -56,8 +56,9 @@ class Executor(Steps, Calls, Questions, Approvals, Checkpoints, Judgment, Finish
         The answer is kept back from both limits, so a run that ran out can still say what it did."""
         if run.llm_calls >= self.budget.max_llm_calls - RESERVED_FOR_ANSWER:
             return "out of model calls for this request"
-        if tokens_used(run) >= self.budget.max_tokens:
-            return f"used its model budget for this request ({self.budget.max_tokens:,} tokens)"
+        limit = run.max_tokens or self.budget.max_tokens
+        if tokens_used(run) >= limit:
+            return f"used its model budget for this request ({limit:,} tokens)"
         return ""
 
 

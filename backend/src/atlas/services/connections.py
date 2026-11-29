@@ -25,7 +25,7 @@ from atlas.core.config import Settings
 from atlas.core.logging import get_logger
 from atlas.core.security import Cipher, mask
 from atlas.infra.adapters.base import UserVault
-from atlas.infra.db.repositories import ConnectionRepo
+from atlas.infra.db.repositories import ConnectionRepo, OAuthStateRepo
 from atlas.services.oauth import OAuthError, OAuthService, Tokens
 
 log = get_logger("atlas.connections")
@@ -105,6 +105,16 @@ class ConnectionService:
         return out
 
     # ================================================================ connect links
+    @staticmethod
+    async def finished_sign_in(s: AsyncSession, state: str) -> str:
+        """The app a sign-in already finished for (its auth_ref), when its link is opened again; "" otherwise. A
+        sign-in link works once, so the second visit is refused, but it shouldn't read as a failure."""
+        started = await OAuthStateRepo.peek(s, state)
+        if started is None or not started.used:
+            return ""
+        row = await ConnectionRepo(s, started.user_id).get(started.auth_ref)
+        return started.auth_ref if row is not None and row.status == "active" else ""
+
     def link(self, user_id: str, auth_ref: str) -> str:
         """A link the user can open in any browser to sign in or paste a key for this app."""
         st = self._settings()

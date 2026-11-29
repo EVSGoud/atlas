@@ -28,10 +28,12 @@ from atlas.infra.adapters.mcp_local import LocalServers, check_command
 from atlas.infra.adapters.native import namespaced
 from atlas.infra.db import models as m
 from atlas.infra.db.repositories import McpServerRepo, ToolRepo
+from atlas.infra.db.session import Database
 from atlas.infra.embeddings.providers import Embedder
 from atlas.infra.llm.base import LLM, LLMError
 from atlas.infra.llm.prompts import ENRICH_SCHEMA, ENRICH_SYSTEM
 from atlas.services.catalog import CatalogService
+from atlas.services.search.tool_index import card_from_row
 
 log = get_logger("atlas.onboarding")
 
@@ -174,9 +176,10 @@ def cards_from_openapi(app: str, owner: str, spec: dict[str, Any], base_url: str
     return cards
 
 
-async def enrich(llm: LLM | None, card: ToolCard) -> ToolCard:
+async def enrich(llm: LLM | None, card: ToolCard, *, stop_when_limited: bool = False) -> ToolCard:
     """LLM writes a better description, when-not-to-use, example user requests and capability
-    phrases. Its output is scanned like any untrusted text before being stored."""
+    phrases. Its output is scanned like any untrusted text before being stored. With `stop_when_limited`, a model that
+    is still rate-limiting after its retries raises (the caller stops asking) instead of being skipped."""
     if llm is None:
         return card
     try:
@@ -184,6 +187,8 @@ async def enrich(llm: LLM | None, card: ToolCard) -> ToolCard:
                              user=f"Tool: {card.name}\nApp: {card.app}\nDescription: {card.description}\n"
                                   f"Input schema: {card.input_schema}")
     except LLMError as e:
+        if stop_when_limited and e.status == 429:
+            raise
         log.warning("enrichment failed for %s: %s", card.name, e)
         return card
     text = " ".join([str(out.get("description", "")), str(out.get("when_not_to_use", "")),
@@ -276,7 +281,12 @@ class OnboardingService:
 
     async def index_mcp_server(self, s: AsyncSession, user_id: str, server_id: str, *, headers: dict[str, str],
                                llm: LLM | None, embedder: Embedder,
-                               adapter: McpAdapter | None = None, re_enrich: bool = False) -> dict[str, Any]:
+                               adapter: McpAdapter | None = None, re_enrich: bool = False,
+                               enrich_mode: str = "now") -> dict[str, Any]:
+        """Read a server's tools and store them. `enrich_mode` says when a model writes better descriptions for new or
+        changed tools: "now" (before storing them), "background" (stored with the server's own words at once; the
+        report's `enrich_later` lists them for EnrichLater) or "off". Nothing is held open in the database while a
+        model works: a slow or rate-limited model can't lock anyone else out."""
         repo = McpServerRepo(s, user_id)
         row = await repo.get(server_id)
         await repo.set_status(server_id, "indexing")
@@ -286,15 +296,32 @@ class OnboardingService:
             adapter.register_server(server_of(row, self.cipher))
             listed = await adapter.list_tools(row.id, headers)
             cards, rejected = cards_from_mcp(row.app, row.id, user_id, listed, row.auth_ref)
-            keep_names = set()
-            changed = enriched = 0
+            known = {}
             for card in cards:
                 before = await ToolRepo(s).find(user_id, card.name)
-                if before is not None and before.schema_hash == card.schema_hash() and not re_enrich:
-                    card = _keep_enrichment(card, before.card)     # unchanged tool: no model call, same words
-                else:
-                    card = await enrich(llm, card)
-                    enriched += 1
+                if before is not None:
+                    known[card.name] = (before.schema_hash, dict(before.card))
+            await s.commit()                                     # done reading: nothing open while a model writes
+            final, later = [], []
+            enriched = 0
+            for card in cards:
+                prior = known.get(card.name)
+                same = prior is not None and prior[0] == card.schema_hash() and not re_enrich
+                if same and prior is not None:
+                    card = _keep_enrichment(card, prior[1])       # unchanged tool: no model call, same words
+                # new or changed tools; in the background also ones never described (a rate limit stopped it)
+                if llm is not None and (not same or (enrich_mode == "background" and not card.enriched_description)):
+                    if enrich_mode == "now":
+                        card = await enrich(llm, card)
+                        enriched += 1
+                    elif enrich_mode == "background":
+                        later.append(card.name)
+                final.append(card)
+            if final:
+                await embedder.embed([final[0].name])            # a model loading on first use loads before any write
+            keep_names = set()
+            changed = 0
+            for card in final:                                   # one short write for all of them
                 _, did = await self.catalog.upsert(s, card, owner_id=user_id, embedder=embedder, server_id=row.id)
                 keep_names.add(card.name)
                 changed += did
@@ -302,7 +329,7 @@ class OnboardingService:
                                                     m.ToolRow.name.not_in(keep_names)))
             await self.catalog.bump(s)
             report = {"added": sorted(keep_names), "rejected": rejected, "changed": changed, "enriched": enriched,
-                      "risks": {c.name: c.risk.value for c in cards},
+                      "enrich_later": later, "risks": {c.name: c.risk.value for c in cards},
                       "no_output_shape": sorted(c.name for c in cards if not c.binding.expected_output)}
             await repo.set_status(server_id, "ready", report=report)
             return report
@@ -313,6 +340,38 @@ class OnboardingService:
             await s.commit()
             log.warning("indexing MCP server %s failed: %s", server_id, explain(e))
             raise
+
+    async def enrich_later(self, db: Database, user_id: str, server_id: str, names: list[str], *, llm: LLM | None,
+                           embedder: Embedder) -> int:
+        """Better descriptions for a server's tools, after they're already usable: one tool at a time, each read and
+        saved in its own short session, the model's work in between with nothing open. A model that's rate-limiting
+        stops it; the rest are picked up at the next refresh. A tool that changed or went meanwhile is left alone."""
+        if llm is None:
+            return 0
+        done = 0
+        for name in names:
+            async with db.session() as s:
+                row = await ToolRepo(s).find(user_id, name)
+                if row is None or row.server_id != server_id:
+                    continue
+                card, shape = card_from_row(row), row.schema_hash
+            try:
+                better = await enrich(llm, card, stop_when_limited=True)
+            except LLMError:
+                log.info("the model is rate-limiting: %d of %s's tool descriptions left for later",
+                         len(names) - done, server_id)
+                break
+            if better is card:
+                continue
+            async with db.session() as s:
+                row = await ToolRepo(s).find(user_id, name)
+                if row is None or row.schema_hash != shape:
+                    continue                                     # refreshed meanwhile: that refresh decides
+                await self.catalog.upsert(s, better, owner_id=user_id, embedder=embedder, server_id=server_id)
+                await self.catalog.bump(s)
+                await s.commit()
+            done += 1
+        return done
 
     async def register_tool(self, s: AsyncSession, user_id: str, contract: ToolContract, *, admin: bool, shared: bool,
                             llm: LLM | None, embedder: Embedder) -> dict[str, Any]:

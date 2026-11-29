@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from atlas.api.deps import RateLimiter
-from atlas.api.v1 import auth, chat, connections, conversations, library, models, policies, setup, tools, vault
+from atlas.api.v1 import auth, chat, connections, conversations, library, models, policies, preferences, setup, tools, vault
 from atlas.container import Container
 from atlas.core.errors import AppError
 from atlas.core.logging import request_id
@@ -133,7 +133,7 @@ def create_app(c: Container, *, limiter: RateLimiter | None = None, run_startup:
         async def home() -> RedirectResponse:
             return RedirectResponse("/app/")
 
-    for module in (auth, setup, models, connections, vault, tools, policies, chat, conversations, library):
+    for module in (auth, setup, models, preferences, connections, vault, tools, policies, chat, conversations, library):
         app.include_router(module.router, prefix="/v1")
     return app
 

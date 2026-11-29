@@ -245,7 +245,7 @@ async def test_replayed_callback_and_bad_links_are_refused(world):
     body = await chat(c, http, me, "demoapp whoami")
     _, cb = await sign_in(http, to_provider, body["pending"]["connect_url"])
     replay = await http.get(f"{cb.path}?{cb.query}")
-    assert replay.status_code == 400 and "expired or was already used" in replay.text
+    assert replay.status_code == 400 and "already signed in to" in replay.text         # refused, but not alarming
     t = parse_qs(urlparse(body["pending"]["connect_url"]).query)["t"][0]
     assert "different app" in (await http.get(f"/v1/connect/keyapp?t={t}")).text
     assert "Link expired" in (await http.get(f"/v1/connect/demoapp?t={t[:-4]}abcd")).text

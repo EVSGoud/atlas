@@ -31,6 +31,7 @@ from atlas.services.oauth import OAuthService
 from atlas.services.onboarding import OnboardingService
 from atlas.services.planner import Planner
 from atlas.services.policies import PolicyService
+from atlas.services.preferences import PreferenceService
 from atlas.services.search.tool_index import ToolIndex
 from atlas.services.servers import ServerService
 from atlas.services.setup import SetupService
@@ -51,6 +52,7 @@ class Container:
         self.policies = PolicyService()
         self.chats = ChatService()
         self.setup = SetupService()
+        self.preferences = PreferenceService(settings)
         self.oauth = OAuthService(settings, self.cipher)
         self.connections = ConnectionService(self.cipher, settings=settings, oauth=self.oauth,
                                              nango_url=settings.nango_url, nango_secret=settings.nango_secret_key)

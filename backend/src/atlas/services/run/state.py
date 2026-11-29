@@ -105,6 +105,7 @@ class Run:
     started: float = field(default_factory=time.time)
     worked: float = 0.0             # seconds spent working, across resumes
     recoveries: int = 0             # times this run was picked up after a crash
+    max_tokens: int = 0             # this person's model budget for it; 0: the executor's default
     declined: bool = False          # the user skipped something: a run that did nothing then still did what they chose
     checks: dict[str, int] = field(default_factory=dict)      # step key -> checkpoint decisions so far
     answers: dict[str, str] = field(default_factory=dict)     # step key -> the user's answer, for its next decision
@@ -167,7 +168,8 @@ class Run:
             "session_id": self.session_id, "id": self.id, "status": self.status, "state": self.state,
             "outputs": self.outputs, "partial": self.partial, "approved": sorted(self.approved),
             "approved_calls": self.approved_calls, "inflight": self.inflight, "interrupted": self.interrupted,
-            "worked": self.worked, "recoveries": self.recoveries, "declined": self.declined,
+            "worked": self.worked, "recoveries": self.recoveries, "max_tokens": self.max_tokens,
+            "declined": self.declined,
             "checks": self.checks, "answers": self.answers, "picks": self.picks, "replans": self.replans,
             "rewritten": self.rewritten, "tried": self.tried, "fixes": self.fixes, "lookups": self.lookups,
             "said": self.said, "attempts": self.attempts, "stalls": self.stalls, "upstream": self.upstream,
@@ -189,6 +191,7 @@ class Run:
         run.approved, run.approved_calls = set(d["approved"]), d.get("approved_calls", {})
         run.inflight, run.interrupted = d.get("inflight", {}), d.get("interrupted", {})
         run.worked, run.recoveries = d.get("worked", 0.0), d.get("recoveries", 0)
+        run.max_tokens = d.get("max_tokens", 0)
         run.declined = d.get("declined", False)
         run.checks, run.answers, run.picks = d.get("checks", {}), d.get("answers", {}), d.get("picks", {})
         run.replans = d.get("replans", 0)

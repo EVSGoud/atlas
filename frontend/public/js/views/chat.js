@@ -158,7 +158,7 @@ async function poll(runId, card) {
     let run = null;
     for (let i = 0; i < 200; i++) {          // the server sends each change and ends a stream every few minutes
       await stream(`/v1/runs/${runId}/events`, (d) => { run = d.run; paintRun(card, d.run, d.trace); });
-      const waitingForConnect = run && run.status === "waiting" && run.pending && run.pending.kind === "connect";
+      const waitingForConnect = run && run.status === "waiting" && run.pending && ["connect", "sign_in"].includes(run.pending.kind);
       if (run && FINAL.has(run.status) && !waitingForConnect) break;     // a sign-in resumes on its own: keep watching
       await new Promise((r) => setTimeout(r, 500));
     }
@@ -230,6 +230,20 @@ function timingLine(t) {
   const summary = `Found tools in ${s(t.search_ms || 0)} · planned in ${s(t.planning_ms)} · ` +
     `${llm.length} model call${llm.length === 1 ? "" : "s"} ${s(modelMs)}` + (tools.length ? ` · ${tools.length} tool call${tools.length === 1 ? "" : "s"} ${s(toolMs)}` : "");
   return `<details class="trace"><summary>${esc(summary)}</summary><ol>${calls}${tools.map((c) => `<li>${esc(c.tool)}: ${s(c.ms)}</li>`).join("")}</ol></details>`;
+}
+
+// The server chooses where its sign-in page is, so the person sees that site before going there (as in Servers).
+async function signInToServer(s) {
+  let r;
+  try {
+    r = await api(`/v1/tools/servers/${s.id}/sign-in`, { method: "POST" });
+  } catch (err) {
+    toast(/register themselves/.test(err.message) ? `${err.message}. Do that in Tools → Servers.` : err.message);
+    return;
+  }
+  const other = r.same_site ? "" : `\n\nThis is a different site from the server (${r.server_at}). Only continue if you expected that.`;
+  if (!confirm(`You'll sign in to ${s.app} at ${r.signs_in_at}.${other}\n\nCheck the address bar there before you type a password.`)) return;
+  window.open(r.sign_in_url, "_blank", "noopener");
 }
 
 function pendingBox(run) {
@@ -329,6 +343,16 @@ function pendingBox(run) {
     }
     row.append(button("I've connected it", "ghost small", resume("answer", { text: "connected" })),
       button("Stop", "ghost small", resume("stop", {})));
+  } else if (p.kind === "sign_in") {
+    // an MCP server that shows nothing until you sign in (Notion's): sign in, and the request is planned then
+    box.innerHTML = `<b>${esc(p.message)}</b><span class="muted small">Opens in a new tab. When you finish, Atlas reads its tools and carries on by itself.</span>`;
+    const done = new Set(p.signed_in || []);
+    for (const s of p.servers || []) {
+      if (done.has(`mcp-${s.id}`)) row.insertAdjacentHTML("beforeend", `<span class="pill good">Signed in to ${esc(s.app)} ✓</span>`);
+      else row.append(button(`Sign in to ${s.app}`, "", () => signInToServer(s)));
+    }
+    if ((p.servers || []).some((s) => !done.has(`mcp-${s.id}`))) row.append(button("I've signed in", "ghost small", resume("answer", { text: "signed in" })));
+    row.append(button("Stop", "ghost small", resume("stop", {})));
   }
   box.append(row);
   if (p.expires_at) {

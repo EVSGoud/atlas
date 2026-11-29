@@ -104,13 +104,13 @@ async def put_provider(app: str, body: ProviderBody, p: Principal = Depends(scop
 
 
 # ------------------------------------------------------------------ the connect flow (no Atlas login)
-def _page(title: str, body: str, ok: bool = True) -> HTMLResponse:
+def _page(title: str, body: str, ok: bool = True, status: int | None = None) -> HTMLResponse:
     color = "#1d7f5c" if ok else "#b3412e"
     return HTMLResponse(
         f"<!doctype html><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
         f"<title>{html.escape(title)}</title><body style='font:16px system-ui;max-width:520px;margin:48px auto;"
         f"padding:0 16px;color:#17202a'><h1 style='font-size:22px;color:{color}'>{html.escape(title)}</h1>{body}</body>",
-        status_code=200 if ok else 400)
+        status_code=status or (200 if ok else 400))
 
 
 def _where_page(c: Container, provider: Any, go: str) -> HTMLResponse:
@@ -179,6 +179,12 @@ async def oauth_callback(state: str = Query(""), code: str = Query(""), error: s
     try:
         user_id, app, tokens = await c.oauth.finish(s, state, code)
     except OAuthError as e:
+        done = await c.connections.finished_sign_in(s, state)
+        if done:                       # this link was already used, by this sign-in: it worked the first time
+            provider = await c.oauth.provider(s, done)
+            return _page(f"You're already signed in to {provider.display_name if provider else done}",
+                         "<p>This sign-in link works once, and it already did. You can close this tab.</p>",
+                         status=400)            # still refused: nothing is exchanged a second time
         again = e.code in CLIENT_GONE and await c.oauth.forget_registration(s, e.auth_ref)
         hint = " Press Sign in again: Atlas will register itself afresh." if again else ""
         return _page("Sign-in failed", f"<p>{html.escape(str(e))}{hint}</p>", ok=False)
@@ -188,6 +194,7 @@ async def oauth_callback(state: str = Query(""), code: str = Query(""), error: s
     resumed = await c.assistant.resume_after_connect(user_id, app)
     provider = await c.oauth.provider(s, app)
     name = provider.display_name if provider else app
-    then = ("Your request is continuing." if resumed else
-            "Atlas is reading its tools now; you can close this tab." if servers else "You can close this tab.")
+    then = ("Atlas is reading its tools, then your request carries on. You can close this tab." if servers and resumed
+            else "Your request is continuing." if resumed
+            else "Atlas is reading its tools now; you can close this tab." if servers else "You can close this tab.")
     return _page(f"Signed in to {name}", f"<p>{then}</p>")

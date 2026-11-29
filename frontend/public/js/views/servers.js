@@ -123,7 +123,13 @@ function approve(app, command, env) {
 }
 
 async function added(s) {
-  toast(s.status === "needs_sign_in" ? `${s.app} needs you to sign in.` : s.status === "error" ? `${s.app}: ${s.error}` : `${s.app} added; reading its tools.`);
+  if (s.status === "needs_sign_in") {          // like other MCP apps: ask straight away, still showing the site first
+    await refreshList();
+    const rowEl = document.querySelector(`#srv-list [data-id="${CSS.escape(s.id)}"]`);
+    try { await signIn(s, rowEl); } catch (err) { toast(err.message); }
+    return;
+  }
+  toast(s.status === "error" ? `${s.app}: ${s.error}` : `${s.app} added; reading its tools.`);
   watch(s.kind === "local" ? 150 : 20);
 }
 

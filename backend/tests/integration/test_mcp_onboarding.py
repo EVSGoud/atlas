@@ -63,6 +63,7 @@ async def add(client, me, app, url):  # type: ignore[no-untyped-def]
 
 async def test_a_refresh_of_an_unchanged_server_makes_no_model_calls_and_changes_nothing(client, notes_url):
     me = await signup(client, "r@x.io")
+    await client.put("/v1/preferences", json={"enrich": "now"}, headers=me["headers"])   # descriptions while adding
     first = (await add(client, me, "notes", notes_url)).json()
     assert first["status"] == "ready" and first["report"]["enriched"] == 2, first
     again = await client.post(f"/v1/tools/servers/{first['id']}/refresh?wait=true", headers=me["headers"])
