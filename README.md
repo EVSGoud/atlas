@@ -20,8 +20,9 @@ destructive, and can undo what it changed.
 - **Any model:** local (Ollama, LM Studio, llama.cpp, vLLM) or hosted (Anthropic, OpenAI, Gemini, OpenRouter,
   Groq, Mistral…).
 
-Apache-2.0. Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for how it works, and
-[`docs/ROADMAP.md`](docs/ROADMAP.md) for where it stands and what's still open.
+Apache-2.0. Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for how it works,
+[`docs/reference`](docs/reference/README.md) for every file, class and method (also as a clickable
+[code map](docs/code-map/README.md)), and [`docs/ROADMAP.md`](docs/ROADMAP.md) for where it stands and what's still open.
 
 **Status:** a working desktop app, tested end to end against fakes (about 650 tests). It isn't production
 software yet: see [what's missing](docs/ROADMAP.md#where-it-stands).
@@ -58,7 +59,7 @@ exact request and asks. Text can carry instructions you never wrote.
 backend/     the Python app: API, planner and executor, tools, the file library (src/atlas), tests, examples
 frontend/    the web app: plain HTML, CSS and JavaScript modules (no build step), plus its nginx image
 deploy/      self-hosting the multi-user server: env template, secret generator, smoke test, model-server overlay
-docs/        architecture
+docs/        architecture, roadmap, the code reference and the clickable code map (make docs rebuilds them)
 ```
 
 | Command | What it does |

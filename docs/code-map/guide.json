@@ -1,0 +1,514 @@
+{
+  "about": "The hand-written part of the code map: what each layer and folder is for, the main journeys through the code, and the rules it keeps. Everything else (files, classes, methods and their descriptions) is read from the code by build.py. Edit this file, then run: python docs/code-map/build.py",
+  "repo": "https://github.com/EVSGoud/atlas",
+  "branch": "main",
+  "layers": [
+    {
+      "key": "front",
+      "name": "Web app",
+      "color": "--l-front",
+      "what": "Plain JavaScript screens over the /v1 API, no build step. Served by the backend at /app on the desktop, or on its own.",
+      "pkgs": [
+        "frontend/public/js/views",
+        "frontend/public/js"
+      ]
+    },
+    {
+      "key": "entry",
+      "name": "Entry points",
+      "color": "--l-entry",
+      "what": "Where requests come in: HTTP routes, the command line and the cloud worker. They read the request, call a service, and shape the answer.",
+      "pkgs": [
+        "atlas/api",
+        "atlas/api/v1",
+        "atlas/cli.py",
+        "atlas/workers"
+      ]
+    },
+    {
+      "key": "svc",
+      "name": "Use cases",
+      "color": "--l-svc",
+      "what": "What Atlas does: chat, planning, running a plan, tools, servers, sign-in, models, settings. Services hold the rules and call down into domain and infra.",
+      "pkgs": [
+        "atlas/services",
+        "atlas/services/run",
+        "atlas/services/search",
+        "atlas/integrations",
+        "atlas/plugins"
+      ]
+    },
+    {
+      "key": "domain",
+      "name": "Rules",
+      "color": "--l-domain",
+      "what": "Pure logic with no I/O: the shared data models, permission policy, plan checks, guardrails and how a tool's question is read. Easy to test on its own.",
+      "pkgs": [
+        "atlas/domain",
+        "atlas/domain/guardrails"
+      ]
+    },
+    {
+      "key": "infra",
+      "name": "Outside world",
+      "color": "--l-infra",
+      "what": "Everything that talks to something outside: the database, model providers, embeddings, the job queue, email and the tool adapters (MCP, HTTP, native). Also the local file library.",
+      "pkgs": [
+        "atlas/infra/adapters",
+        "atlas/infra/db",
+        "atlas/infra/db/repositories",
+        "atlas/infra/llm",
+        "atlas/infra/embeddings",
+        "atlas/infra/queue",
+        "atlas/library"
+      ]
+    },
+    {
+      "key": "core",
+      "name": "Foundation",
+      "color": "--l-core",
+      "what": "Settings, errors, logging, encryption and secret redaction. Imports nothing else from Atlas.",
+      "pkgs": [
+        "atlas/core"
+      ]
+    }
+  ],
+  "rank": {
+    "core": 0,
+    "domain": 1,
+    "infra": 2,
+    "library": 2,
+    "services": 3,
+    "integrations": 3,
+    "plugins": 4,
+    "container": 5,
+    "api": 6,
+    "workers": 6,
+    "cli": 7
+  },
+  "layer_of": {
+    "core": "core",
+    "domain": "domain",
+    "infra": "infra",
+    "library": "infra",
+    "services": "svc",
+    "integrations": "svc",
+    "plugins": "svc",
+    "container": "wire",
+    "api": "entry",
+    "workers": "entry",
+    "cli": "entry",
+    "frontend": "front",
+    "tests": "core"
+  },
+  "folders": {
+    "atlas": "The backend package. Start with container.py (how it's wired) and services/assistant.py (what a chat does).",
+    "atlas/api": "The HTTP layer (FastAPI). app.py builds the app and its security headers; deps.py gives routes the signed-in person, their scopes, the database session and rate limits; streams.py sends live updates as server-sent events.",
+    "atlas/api/v1": "One file per area of the REST API. Routes only read the request, check scopes, call a service and shape the answer. Business rules live in services.",
+    "atlas/services": "Use cases. Each service is built once in container.py and works on one person's data at a time. assistant.py runs a chat end to end; planner.py turns a request into a plan; run/ carries it out.",
+    "atlas/services/run": "The executor, one file per part. engine.py holds the Executor class; the other files are mixins it's built from (steps, calls, questions, approvals, checkpoints, judgment, finish). state.py is what's saved between pauses.",
+    "atlas/services/search": "Finding the right tools for a request: a keyword index (BM25), a vector index with several views per tool, and the per-person router that filters by permission.",
+    "atlas/domain": "Pure rules with no I/O: data models shared everywhere, the permission policy engine, checks on plans and arguments, reference resolution, and how a tool's question is read.",
+    "atlas/domain/guardrails": "Safety checks on text: input from the person, output from tools (always data, never instructions), injection patterns and tool poisoning.",
+    "atlas/infra": "Adapters to the outside world. Each folder hides one kind of outside system behind a small interface.",
+    "atlas/infra/adapters": "How a tool is actually called: MCP servers (remote, or programs on this computer), HTTP endpoints, and native Python tools. base.py is the interface and the per-person credential vault.",
+    "atlas/infra/db": "The database: tables (models.py), sessions, column types that work on SQLite and Postgres, and Alembic migrations.",
+    "atlas/infra/db/repositories": "Data access, one file per area. A repository for someone's data is created with their user id and every query filters on it, so one person never sees another's rows.",
+    "atlas/infra/db/migrations": "Alembic migrations: the database schema, one numbered step at a time.",
+    "atlas/infra/llm": "Model providers over plain HTTP (no vendor SDKs), the prompts, and the checked shapes every model answer must have.",
+    "atlas/infra/embeddings": "Embedding providers. Each has its own space id, and vectors from different spaces are never compared.",
+    "atlas/infra/queue": "Background jobs: in the API process on the desktop, or through Redis to workers in the cloud. Jobs for one run never overlap.",
+    "atlas/integrations": "Outside catalogs: importing ACI.dev's tools, the official MCP Registry client, and the tool-discovery benchmark.",
+    "atlas/library": "The local file library: indexes folders of documents, images, audio and notes into one SQLite file and searches them by meaning. It runs its heavy models in a separate process.",
+    "atlas/plugins": "Optional built-in tools, enabled by settings: laptop control (files, apps, clipboard) and library search.",
+    "atlas/workers": "The cloud worker process that runs background jobs from Redis.",
+    "atlas/core": "The foundation every layer may use: settings from the environment, error types with stable codes, logging with secrets redacted, encryption and outbound URL checks.",
+    "frontend": "The web app, deployable on its own (nginx image) or served by the backend at /app.",
+    "frontend/public": "The web app as served: index.html, app.css, fonts and app icons.",
+    "frontend/public/js": "Shared plumbing for the screens: the API client and session (core.js), sign-in (auth.js), UI helpers and generated icon data.",
+    "frontend/public/js/views": "One file per screen. Each exports load(), which main.js calls when you open that screen.",
+    "tests": "The automated tests. Unit tests check one piece with stand-ins; integration tests run the real app with a temporary database and fake outside services.",
+    "tests/unit": "Single pieces with stand-ins: rules, guards, the executor's edge cases, parsers.",
+    "tests/integration": "The real app over HTTP with a temporary database, a scripted model and fake tool servers (including real MCP servers in-process and over stdio).",
+    "tests/e2e": "A browser run through the web app."
+  },
+  "journeys": [
+    {
+      "id": "chat",
+      "name": "You send a chat message",
+      "intro": "From the message box to the reply. The request is planned once, then carried out step by step; everything is saved as it goes, so a run survives a restart.",
+      "steps": [
+        [
+          "frontend/public/js/views/chat.js",
+          "",
+          "Sends POST /v1/chat, then follows the run's live events."
+        ],
+        [
+          "atlas.api.v1.chat",
+          "chat",
+          "Checks the rate limit and hands the message to the assistant."
+        ],
+        [
+          "atlas.services.assistant",
+          "chat",
+          "Checks the input (prompt injection, size), saves a run as queued and puts a start job on the queue. Answers at once with the run id."
+        ],
+        [
+          "atlas.domain.guardrails.input_guard",
+          "check_user_input",
+          "Refuses instruction overrides; strips hidden and control characters."
+        ],
+        [
+          "atlas.infra.queue.jobs",
+          "enqueue",
+          "On the desktop the job runs as a task in the same process; in the cloud it goes through Redis to a worker."
+        ],
+        [
+          "atlas.services.assistant",
+          "_start",
+          "Builds this person's context: their tools, rules, connections, servers, models and speed settings, and what the chat remembers."
+        ],
+        [
+          "atlas.services.preferences",
+          "get",
+          "How many tools the planner sees, and the model budget for this request."
+        ],
+        [
+          "atlas.services.conversation",
+          "recall",
+          "The last few turns word for word, older ones folded into a summary, all marked as untrusted."
+        ],
+        [
+          "atlas.services.search.router",
+          "search",
+          "Finds the tools that fit the request (keywords plus meaning), leaving out ones the person's rules forbid."
+        ],
+        [
+          "atlas.services.planner",
+          "plan",
+          "The model writes a plan; Atlas binds each step to a real tool and checks it (arguments, data flow). One round of self-correction if something doesn't fit."
+        ],
+        [
+          "atlas.services.run.engine",
+          "advance",
+          "Runs the plan in waves: every step whose inputs are ready runs together."
+        ],
+        [
+          "atlas.services.run.steps",
+          "_step",
+          "A tool call, or a judgment step the model does itself."
+        ],
+        [
+          "atlas.services.run.calls",
+          "_invoke",
+          "Checks the rules, asks for approval if needed, then calls the tool with a time limit and retries."
+        ],
+        [
+          "atlas.infra.adapters.mcp",
+          "call",
+          "Talks to the tool (MCP here; http.py and native.py for the others). What comes back is treated as data, never instructions."
+        ],
+        [
+          "atlas.services.run.checkpoints",
+          "_checkpoint",
+          "Checks the result; repairs a failed call, or rethinks the rest of the plan."
+        ],
+        [
+          "atlas.services.run.finish",
+          "_finish",
+          "Writes the reply and the summary, and saves the run as done."
+        ],
+        [
+          "atlas.api.v1.chat",
+          "run_events",
+          "Each save wakes the live stream (core/changes.py), and the chat screen updates."
+        ]
+      ]
+    },
+    {
+      "id": "approve",
+      "name": "A step needs your yes",
+      "intro": "A step that would change something (send, delete, pay) pauses the run. Nothing waits in memory: the pause is saved, so you can answer hours later.",
+      "steps": [
+        [
+          "atlas.services.run.calls",
+          "_invoke",
+          "Before calling, the policy says ask: by your rules, or because data would leave for somewhere new."
+        ],
+        [
+          "atlas.domain.policy",
+          "",
+          "Layered rules (organisation, then yours, then grants you've given) decide allow, ask or deny."
+        ],
+        [
+          "atlas.services.run.approvals",
+          "_pause_for_approval",
+          "Builds what you'll see: the exact call, what it changes, and a preview of data going out."
+        ],
+        [
+          "atlas.services.run.engine",
+          "advance",
+          "Catches the pause, marks the run waiting and saves it with the pending question."
+        ],
+        [
+          "frontend/public/js/views/chat.js",
+          "",
+          "Shows the approval card with Approve and Reject (for loops, per item)."
+        ],
+        [
+          "atlas.api.v1.chat",
+          "approve",
+          "POST /v1/runs/{id}/approve; the assistant queues an approve job."
+        ],
+        [
+          "atlas.services.assistant",
+          "_resume",
+          "Loads the saved run and hands your answer to the executor."
+        ],
+        [
+          "atlas.services.run.approvals",
+          "approve",
+          "Rejected steps are skipped; approved ones run, then the run carries on from where it stopped."
+        ],
+        [
+          "atlas.services.run.calls",
+          "_compensate",
+          "If you stop or undo later, calls that can be undone are undone, newest first."
+        ]
+      ]
+    },
+    {
+      "id": "elicit",
+      "name": "A tool asks you a question",
+      "intro": "An MCP server can stop mid-call and ask (\"How many people?\"). Atlas waits briefly for a live answer, otherwise pauses with the question saved.",
+      "steps": [
+        [
+          "atlas.infra.adapters.mcp",
+          "asking",
+          "The MCP SDK hands Atlas the server's question."
+        ],
+        [
+          "atlas.domain.elicitation",
+          "read_request",
+          "Reads and checks it: cleaned words, small flat forms only, https links only, never passwords, keys or card numbers."
+        ],
+        [
+          "atlas.services.run.questions",
+          "_asker",
+          "Gives a saved answer if this question was answered before; otherwise puts it to you."
+        ],
+        [
+          "atlas.services.run.questions",
+          "_wait_live",
+          "Marks the run waiting and holds the call open for up to two minutes."
+        ],
+        [
+          "atlas.services.assistant",
+          "command",
+          "Your answer is checked against the form. If the call is still open it goes straight back (LiveQuestions)."
+        ],
+        [
+          "atlas.services.run.calls",
+          "_invoke",
+          "No answer in time: the tool hears cancelled and the run pauses with the question saved."
+        ],
+        [
+          "atlas.services.run.questions",
+          "answer",
+          "A later answer is stored; the step runs again and gets it the moment the tool asks the same question."
+        ]
+      ]
+    },
+    {
+      "id": "server",
+      "name": "You add an MCP server",
+      "intro": "By address, as a program on this computer, or from the official MCP Registry. Its tools are usable as soon as they're read; better descriptions are written afterwards.",
+      "steps": [
+        [
+          "frontend/public/js/views/servers.js",
+          "",
+          "The Servers screen: search the registry, fill in what it needs, approve a command. A server that needs sign-in asks straight away."
+        ],
+        [
+          "atlas.api.v1.tools",
+          "add_from_registry",
+          "Reads the request and hands it to the servers service."
+        ],
+        [
+          "atlas.services.servers",
+          "add_from_registry",
+          "Builds the command from the registry's own entry (never from the caller), and shows it to you for a yes first."
+        ],
+        [
+          "atlas.integrations.mcp_registry",
+          "build_command",
+          "npx, uvx or docker, with pinned versions and the inputs you gave."
+        ],
+        [
+          "atlas.services.servers",
+          "add",
+          "Only the computer's owner, in the desktop app, can add a program. Saves the server and queues reading its tools."
+        ],
+        [
+          "atlas.services.onboarding",
+          "index_mcp_server",
+          "Lists the server's tools, scans them for hidden instructions, sets each one's risk and stores them in one short write. Nothing is held open while a model works."
+        ],
+        [
+          "atlas.services.onboarding",
+          "enrich_later",
+          "In the background, a model writes better descriptions one tool at a time; a rate-limited model stops it until the next refresh."
+        ],
+        [
+          "atlas.infra.adapters.mcp_local",
+          "",
+          "A program server is started once and kept running, with only the environment it was given."
+        ],
+        [
+          "atlas.services.servers",
+          "sign_in",
+          "A server that needs sign-in: Atlas discovers its sign-in service, registers itself and shows you which site you'll sign in at."
+        ],
+        [
+          "atlas.services.mcp_auth",
+          "discover",
+          "The MCP authorization spec: protected-resource metadata, then the sign-in server's metadata, then dynamic registration."
+        ],
+        [
+          "atlas.api.v1.vault",
+          "oauth_callback",
+          "After sign-in the tokens are saved encrypted, and the server's tools are read again."
+        ]
+      ]
+    },
+    {
+      "id": "signin",
+      "name": "You ask for a Notion task before signing in",
+      "intro": "Servers like Notion's show no tools until you sign in, so nothing could plan with them. A request that names one waits for the sign-in, then carries on by itself.",
+      "steps": [
+        [
+          "atlas.services.assistant",
+          "_unsigned_servers",
+          "The request names a server that's still waiting for sign-in (\"…in my Notion…\")."
+        ],
+        [
+          "atlas.services.assistant",
+          "_wait_for_sign_in",
+          "The run waits with a Sign in button, before any planning: there are no tools to plan with yet."
+        ],
+        [
+          "frontend/public/js/views/chat.js",
+          "",
+          "Shows the button; pressing it shows which site you'll sign in at, then opens it."
+        ],
+        [
+          "atlas.api.v1.vault",
+          "oauth_callback",
+          "The sign-in comes back: the token is saved and the server's tools are read again."
+        ],
+        [
+          "atlas.services.assistant",
+          "_signed_in",
+          "The chat says \"Signed in to notion ✓, reading its tools\" at once."
+        ],
+        [
+          "atlas.services.assistant",
+          "_after_tools_read",
+          "Once the tools are read, every request waiting for this server is planned."
+        ],
+        [
+          "atlas.services.assistant",
+          "_plan_again",
+          "Plans it only when every server it waits for has its tools; then it runs like any other request."
+        ]
+      ]
+    },
+    {
+      "id": "start",
+      "name": "Atlas starts up",
+      "intro": "What happens when you run atlas serve.",
+      "steps": [
+        [
+          "atlas.cli",
+          "",
+          "Reads settings and starts the web server."
+        ],
+        [
+          "atlas.core.config",
+          "",
+          "Settings come from ATLAS_ environment variables or a .env file."
+        ],
+        [
+          "atlas.container",
+          "Container",
+          "Builds every service once and wires them together; loads plugins (laptop, library)."
+        ],
+        [
+          "atlas.api.app",
+          "create_app",
+          "Builds the FastAPI app, its routes, security headers and the web app at /app."
+        ],
+        [
+          "atlas.container",
+          "startup",
+          "Encrypts any old plain rows, syncs built-in tools into the catalog, sets up the desktop owner."
+        ],
+        [
+          "atlas.services.assistant",
+          "keep_sweeping",
+          "Every minute: picks up runs whose worker died, and expires pauses nobody answered."
+        ]
+      ]
+    }
+  ],
+  "rules": [
+    {
+      "h": "Imports go down the layers",
+      "p": "Routes call services; services call domain and infra; nothing calls up. The Layers view counts every import in the code and shows any that break this.",
+      "pre": "api → services → domain\n         ↘ infra → core"
+    },
+    {
+      "h": "Routes stay thin",
+      "p": "A route reads the request, checks the scope (scoped(\"tools:write\")) and calls one service. It doesn't open repositories or hold rules. The rules for adding a server, for example, are in services/servers.py, not in api/v1/tools.py."
+    },
+    {
+      "h": "Every query is per person",
+      "p": "Repositories for someone's data are created with their user id, and every query filters on it. A route never takes a user id from the request: it comes from the signed-in token.",
+      "pre": "RunRepo(s, principal.user_id).get(run_id)"
+    },
+    {
+      "h": "Wiring lives in one place",
+      "p": "container.py builds each service once and passes it what it needs. Services don't import the container: the assistant declares what it uses as a Protocol (AssistantDeps), and the others take their parts in the constructor."
+    },
+    {
+      "h": "Runs survive anything",
+      "p": "A run is saved as it goes, and a call with side effects is recorded before it starts, so a crash never repeats it. Pauses (approval, sign-in, a tool's question) are saved too, and resume in any process."
+    },
+    {
+      "h": "Never wait on a model with the database open",
+      "p": "Read what's needed, close the session, let the model work, then write in one short session. A slow or rate-limited model must never lock other requests out."
+    },
+    {
+      "h": "Tool output is data",
+      "p": "Whatever a tool returns is cleaned, size-limited and fenced as untrusted before a model sees it. Text that looks like instructions is quarantined. The model never writes free-form actions: every answer is checked JSON."
+    },
+    {
+      "h": "The executor is one class in parts",
+      "p": "services/run/engine.py defines Executor, built from mixins (one file each). Mixin methods declare self: Executor, so mypy still checks every body; only mypy's mixin self-type rule is switched off in those files. Old imports from services/executor.py still work."
+    },
+    {
+      "h": "Errors have codes",
+      "p": "Raise BadRequest, Forbidden, NotFound or Conflict (core/errors.py) with words a person can act on. The API turns them into HTTP answers."
+    },
+    {
+      "h": "Checks before you're done",
+      "list": [
+        "pytest: unit and integration tests",
+        "ruff check src tests",
+        "mypy src",
+        "python docs/code-map/build.py, so these docs match the code",
+        "Integration tests run the real app against fakes: a scripted model, real MCP servers in-process and over stdio."
+      ]
+    }
+  ]
+}

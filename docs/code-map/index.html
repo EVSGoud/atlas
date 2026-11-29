@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atlas Codebase Map</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@600;700&display=swap">
+<link rel="stylesheet" href="map.css">
+</head>
+<body>
+<!-- The page only lays things out. What it shows comes from guide.json (written by hand) and data.js (read from the
+     code by build.py): see README.md in this folder. -->
+<header class="top">
+  <div class="wrap">
+    <div class="brand"><h1>Atlas Codebase Map</h1><span>backend · frontend · tests</span></div>
+    <nav class="tabs" aria-label="Views">
+      <a href="#layers" data-view="layers">Layers</a>
+      <a href="#explore" data-view="explore">Files &amp; methods</a>
+      <a href="#journeys" data-view="journeys">Journeys</a>
+      <a href="#rules" data-view="rules">Rules</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div id="loading" class="loading">Reading the code map…</div>
+
+  <section class="view" id="v-layers" hidden>
+    <h2>How Atlas is layered</h2>
+    <p class="lede">Atlas is a personal assistant that plans a request, then runs it step by step with tools (MCP servers, HTTP APIs and built-in tools), pausing for your yes where a step could change something. The backend is split into layers. Each layer may use the ones below it, never the ones above. Click any package to open it.</p>
+    <div class="stats" id="stats"></div>
+    <div class="stack">
+      <div class="bands" id="bands"></div>
+      <aside class="wire" style="--lc: var(--l-wire)">
+        <h3>Wiring</h3>
+        <p><code>container.py</code> builds every service once from the settings and hands each one what it needs. The API, the command line, the worker and the tests all start from it, so this is the only place things are connected.</p>
+        <div class="chips" id="wire-chips"></div>
+      </aside>
+    </div>
+    <div id="layer-check"></div>
+    <h3 class="subhead">Who imports whom (counted from the code)</h3>
+    <p class="lede" style="margin-top:0">Rows import from columns. Blue cells go down the layers, as they should. A red cell would be an import going up.</p>
+    <div class="matrix-wrap"><table class="matrix" id="matrix"></table></div>
+  </section>
+
+  <section class="view" id="v-explore" hidden>
+    <h2>Files &amp; methods</h2>
+    <p class="lede">Every folder and file, what it's responsible for, and each class and method in it with its own description. Search finds files, classes, methods and functions by name or by what their description says.</p>
+    <div class="explore">
+      <aside class="side">
+        <div class="search">
+          <input type="search" id="q" placeholder="Search: approve, sign_in, vault, elicitation…" aria-label="Search the code">
+          <label class="tog"><input type="checkbox" id="priv"> Show internal methods (names starting with _)</label>
+        </div>
+        <div class="tree" id="tree" role="tree" aria-label="Folders and files"></div>
+        <div class="results" id="results" hidden></div>
+      </aside>
+      <article class="detail" id="detail"></article>
+    </div>
+  </section>
+
+  <section class="view" id="v-journeys" hidden>
+    <h2>Journeys through the code</h2>
+    <p class="lede">What happens, file by file, for the things Atlas does most. Click a file to open it in Files &amp; methods.</p>
+    <div class="jpick" id="jpick"></div>
+    <div class="journey" id="journey"></div>
+  </section>
+
+  <section class="view" id="v-rules" hidden>
+    <h2>Rules the code keeps</h2>
+    <p class="lede">The design choices a newcomer should know before changing anything.</p>
+    <div class="rules" id="rules"></div>
+  </section>
+</main>
+<footer class="foot wrap">Generated from the code by docs/code-map/build.py. The same content as Markdown: docs/reference/.</footer>
+
+<script src="data.js"></script>
+<script src="map.js"></script>
+</body>
+</html>

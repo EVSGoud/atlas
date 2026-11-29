@@ -1,4 +1,4 @@
-.PHONY: lock install lint typecheck test test-pg test-services check serve demo eval-plan up up-llm down migrate services smoke dist e2e
+.PHONY: docs lock install lint typecheck test test-pg test-services check serve demo eval-plan up up-llm down migrate services smoke dist e2e
 
 # backend/ is the Python API + worker; frontend/ is the static web app. Both deploy as their own images.
 B := cd backend &&
@@ -27,7 +27,10 @@ test-pg:            ## SQLite + Postgres/pgvector (needs a running Postgres with
 	$(B) ATLAS_TEST_PG_URL=$(PG_URL) pytest -q
 test-services:      ## everything against the compose services: Postgres, Redis, Mailpit (make services first)
 	$(B) ATLAS_TEST_PG_URL=$(PG_URL) ATLAS_TEST_REDIS_URL=$(REDIS_URL) ATLAS_TEST_SMTP_HOST=localhost pytest -q
+docs:               ## rebuild the code docs from the code: docs/code-map/data.js and docs/reference/*.md
+	python docs/code-map/build.py
 check: lint typecheck test
+	python docs/code-map/build.py --check
 	cmp -s LICENSE backend/LICENSE && cmp -s NOTICE backend/NOTICE || (echo "backend/LICENSE or NOTICE is out of date: cp LICENSE NOTICE backend/" && exit 1)
 serve:              ## the desktop app (single-user local mode); opens the browser
 	$(B) atlas serve --open
