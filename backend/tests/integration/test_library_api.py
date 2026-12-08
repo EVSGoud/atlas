@@ -15,7 +15,7 @@ WEB = {"X-Atlas-Client": "web"}
 @pytest.fixture
 async def app(db_url, tmp_path, monkeypatch):
     monkeypatch.setattr(folders, "BLOCKED_DIRS", folders.BLOCKED_DIRS - {"appdata"})   # pytest's tmp is in AppData
-    c = Container(Settings(mode="local", data_dir=tmp_path / "data", database_url=db_url),
+    c = Container(Settings(data_dir=tmp_path / "data", database_url=db_url),
                   plugins=["atlas.plugins.library"])
     c.desktop.url = "http://127.0.0.1:8000/app/"
     c.desktop.new_launch_token()

@@ -93,7 +93,7 @@ async def test_embedders():
 
 
 def test_cipher_passwords_mask(tmp_path):
-    s = Settings(mode="local", data_dir=tmp_path)
+    s = Settings(data_dir=tmp_path)
     c = Cipher(s.encryption_key)
     token = c.encrypt("sk-123")
     assert token != "sk-123" and c.decrypt(token) == "sk-123"
@@ -112,18 +112,9 @@ def test_outbound_url_rules():
             check_outbound_url(bad, allow_private=False)
 
 
-def test_cloud_mode_requires_secrets_and_database():
-    with pytest.raises(ValueError):
-        Settings(mode="cloud", database_url="")
-    with pytest.raises(ValueError):
-        Settings(mode="cloud", database_url="postgresql+asyncpg://x/y")
-    from cryptography.fernet import Fernet
-    key = Fernet.generate_key().decode()
-    with pytest.raises(ValueError, match="at least 32"):
-        Settings(mode="cloud", database_url="postgresql+asyncpg://x/y", secret_key="short", encryption_key=key)
-    with pytest.raises(ValueError, match="SMTP"):          # cloud sends verification emails
-        Settings(mode="cloud", database_url="postgresql+asyncpg://x/y", secret_key="a" * 40, encryption_key=key)
-    s = Settings(mode="cloud", database_url="postgresql+asyncpg://x/y", secret_key="a" * 40,
-                 encryption_key=key, smtp_host="smtp.example.com")
-    assert s.queue == "arq" and s.allow_private_endpoints is False
-    assert s.require_email_verification and not s.first_user_admin
+def test_data_stays_in_sqlite_on_this_computer(tmp_path):
+    with pytest.raises(ValueError, match="sqlite"):
+        Settings(data_dir=tmp_path, database_url="postgresql+asyncpg://x/y")
+    s = Settings(data_dir=tmp_path)
+    assert s.database_url.startswith("sqlite") and s.allow_private_endpoints and s.single_user
+    assert not s.require_email_verification and s.first_user_admin

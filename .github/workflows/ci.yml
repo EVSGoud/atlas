@@ -6,26 +6,6 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: pgvector/pgvector:pg16
-        env:
-          POSTGRES_USER: atlas
-          POSTGRES_PASSWORD: atlas
-          POSTGRES_DB: atlas_test
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U atlas" --health-interval 5s --health-timeout 5s --health-retries 20
-      redis:
-        image: redis:7-alpine
-        ports: ["6379:6379"]
-      mailpit:
-        image: axllent/mailpit:v1.27
-        ports: ["1025:1025", "8025:8025"]
-    env:
-      ATLAS_TEST_PG_URL: postgresql+asyncpg://atlas:atlas@localhost:5432/atlas_test
-      ATLAS_TEST_REDIS_URL: redis://localhost:6379/15
-      ATLAS_TEST_SMTP_HOST: localhost
     defaults:
       run: {working-directory: backend}
     steps:
@@ -54,30 +34,15 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Lockfiles match pyproject.toml (run `make lock` after changing dependencies)
         run: |
-          for spec in "cloud:--extra cloud" "dev:--extra dev --extra e2e" "desktop:--extra library"; do
+          for spec in "dev:--extra dev --extra e2e" "desktop:--extra library"; do
             uv pip compile pyproject.toml ${spec#*:} --universal --python-version 3.11 --generate-hashes -q               --custom-compile-command "make lock" -o "requirements/${spec%%:*}.txt"
           done
           git diff --exit-code requirements/
       - name: Known vulnerabilities, and a CycloneDX SBOM of each lockfile
         run: |
-          for name in cloud desktop; do
+          for name in dev desktop; do
             uvx pip-audit --disable-pip --require-hashes -r requirements/$name.txt -f cyclonedx-json -o sbom-$name.json
           done
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: sbom, path: backend/sbom-*.json}
-
-  docker:
-    runs-on: ubuntu-latest
-    needs: test
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: {python-version: "3.12"}
-      - run: pip install httpx cryptography
-      - run: python deploy/make_env.py
-      - name: Boot the cloud stack (Postgres, Redis, Mailpit, migrate, API, worker, web)
-        run: docker compose up -d --build --wait
-      - run: python deploy/smoke.py
-      - if: failure()
-        run: docker compose logs

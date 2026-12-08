@@ -316,6 +316,7 @@ fieldset.kinds legend { padding: 0 0 4px; }
 /* library progress */
 .bar { height: 6px; border-radius: 999px; background: var(--chip); overflow: hidden; }
 .bar span { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 999px; transition: width .4s; }
+.bar.warn span { background: var(--warn); } .bar.full span { background: var(--bad); }
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
 .stat { background: var(--raised); border: 1px solid var(--rule); border-radius: 8px; padding: 10px 12px; display: grid; gap: 2px; }
 .stat b { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }

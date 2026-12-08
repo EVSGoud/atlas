@@ -34,6 +34,7 @@ Use cases. Each service is built once in container.py and works on one person's 
 | [reactive.py](#atlas-services-reactive) | Outcome classification and the scoped reactive handler. |
 | [servers.py](#atlas-services-servers) | MCP servers a person adds: by address, as a program on this computer, or from the official MCP Registry; signing in to them; refreshing and removing them. |
 | [setup.py](#atlas-services-setup) | First-run setup: whether the person has finished the wizard (a model, library folders), kept per person. |
+| [storage.py](#atlas-services-storage) | How much room Atlas takes on this computer, and keeping it inside the limit the person sets. |
 
 <a id="atlas-services"></a>
 
@@ -47,7 +48,7 @@ Used by: [api.v1.models](entry-points.md#atlas-api-v1-models), [cli](entry-point
 
 ### services.assistant
 
-[`backend/src/atlas/services/assistant.py`](../../backend/src/atlas/services/assistant.py) · 638 lines
+[`backend/src/atlas/services/assistant.py`](../../backend/src/atlas/services/assistant.py) · 641 lines
 
 > Use cases: chat, approve, answer, undo. Each one runs as a background job:
 >
@@ -68,40 +69,40 @@ What the assistant uses, and nothing more. The container provides it (container.
 
 | Name | Arguments | What it does |
 |---|---|---|
-| [`__init__`](../../backend/src/atlas/services/assistant.py#L98) | `(c) → None` | – |
-| [`context`](../../backend/src/atlas/services/assistant.py#L102) (async) | `(s, principal, models, cache) → RunContext` | Everything one run may use, for one person: their tools, rules, tool router, model, adapters (MCP, HTTP, native) and credentials. |
-| [`chat`](../../backend/src/atlas/services/assistant.py#L125) (async) | `(principal, session_id, text, *, wait) → dict[str, Any]` | Take a message: check it, save it as a queued run (or a refused one), and queue the job that plans and runs it. |
-| [`command`](../../backend/src/atlas/services/assistant.py#L148) (async) | `(principal, run_id, action, payload, *, wait) → dict[str, Any]` | Approve, answer, stop or undo a run. A live answer goes straight to a waiting tool; anything else is checked against what the run is waiting for, then queued. |
-| [`view`](../../backend/src/atlas/services/assistant.py#L197) (async) | `(principal, run_id) → dict[str, Any]` | A run as the app shows it: status, plan and step states, what it's waiting for (and until when), reply, notes and timings. |
-| [`trace`](../../backend/src/atlas/services/assistant.py#L224) (async) | `(principal, run_id) → list[dict[str, Any]]` | A run's event log, for its owner. |
-| [`handle_job`](../../backend/src/atlas/services/assistant.py#L230) (async) | `(job) → None` | Run one background job (start, resume, recover, read a server's tools…), with a heartbeat while it works, and tell the live view when it's done. |
-| [`keep_sweeping`](../../backend/src/atlas/services/assistant.py#L475) (async) | `() → None` | Local mode, where runs live and die with this process: everything active at startup was cut off. |
-| [`sweep`](../../backend/src/atlas/services/assistant.py#L482) (async) | `(abandoned_after) → None` | One pass of the sweeper: pick up runs whose worker died, and expire pauses nobody answered. |
-| [`resume_after_connect`](../../backend/src/atlas/services/assistant.py#L553) (async) | `(user_id, auth_ref) → list[str]` | A credential was just saved: resume every run of this user that was waiting for that app. |
-| [`reindex_after_connect`](../../backend/src/atlas/services/assistant.py#L571) (async) | `(user_id, auth_ref) → list[str]` | A credential was just saved: MCP servers that use it are read again (one that asked for sign-in gets its tools now). |
+| [`__init__`](../../backend/src/atlas/services/assistant.py#L100) | `(c) → None` | – |
+| [`context`](../../backend/src/atlas/services/assistant.py#L104) (async) | `(s, principal, models, cache) → RunContext` | Everything one run may use, for one person: their tools, rules, tool router, model, adapters (MCP, HTTP, native) and credentials. |
+| [`chat`](../../backend/src/atlas/services/assistant.py#L127) (async) | `(principal, session_id, text, *, wait) → dict[str, Any]` | Take a message: check it, save it as a queued run (or a refused one), and queue the job that plans and runs it. |
+| [`command`](../../backend/src/atlas/services/assistant.py#L151) (async) | `(principal, run_id, action, payload, *, wait) → dict[str, Any]` | Approve, answer, stop or undo a run. A live answer goes straight to a waiting tool; anything else is checked against what the run is waiting for, then queued. |
+| [`view`](../../backend/src/atlas/services/assistant.py#L200) (async) | `(principal, run_id) → dict[str, Any]` | A run as the app shows it: status, plan and step states, what it's waiting for (and until when), reply, notes and timings. |
+| [`trace`](../../backend/src/atlas/services/assistant.py#L227) (async) | `(principal, run_id) → list[dict[str, Any]]` | A run's event log, for its owner. |
+| [`handle_job`](../../backend/src/atlas/services/assistant.py#L233) (async) | `(job) → None` | Run one background job (start, resume, recover, read a server's tools…), with a heartbeat while it works, and tell the live view when it's done. |
+| [`keep_sweeping`](../../backend/src/atlas/services/assistant.py#L478) (async) | `() → None` | Local mode, where runs live and die with this process: everything active at startup was cut off. |
+| [`sweep`](../../backend/src/atlas/services/assistant.py#L485) (async) | `(abandoned_after) → None` | One pass of the sweeper: pick up runs whose worker died, and expire pauses nobody answered. |
+| [`resume_after_connect`](../../backend/src/atlas/services/assistant.py#L556) (async) | `(user_id, auth_ref) → list[str]` | A credential was just saved: resume every run of this user that was waiting for that app. |
+| [`reindex_after_connect`](../../backend/src/atlas/services/assistant.py#L574) (async) | `(user_id, auth_ref) → list[str]` | A credential was just saved: MCP servers that use it are read again (one that asked for sign-in gets its tools now). |
 
 <details><summary>18 internal methods</summary>
 
 | Name | Arguments | What it does |
 |---|---|---|
-| [`_heartbeat`](../../backend/src/atlas/services/assistant.py#L242) (async) | `(run_id) → None` | – |
-| [`_handle_job`](../../backend/src/atlas/services/assistant.py#L251) (async) | `(job) → None` | – |
-| [`_start`](../../backend/src/atlas/services/assistant.py#L276) (async) | `(s, principal, run_id) → None` | – |
-| [`_unsigned_servers`](../../backend/src/atlas/services/assistant.py#L355) (async) | `(s, user_id, request) → tuple[list[Any], list[Any]]` | The person's servers still waiting for sign-in that the request names, and all of them. |
-| [`_wait_for_sign_in`](../../backend/src/atlas/services/assistant.py#L362) (async) | `(s, principal, row, servers) → None` | – |
-| [`_plan_again`](../../backend/src/atlas/services/assistant.py#L375) (async) | `(s, row) → bool` | A run waiting for sign-in, planned now if every server it waits for has its tools. False if one doesn't. |
-| [`_after_tools_read`](../../backend/src/atlas/services/assistant.py#L390) (async) | `(user_id, server_id) → None` | – |
-| [`_signed_in`](../../backend/src/atlas/services/assistant.py#L399) (async) | `(user_id, run_id, auth_ref) → None` | The sign-in for a server this request waits for just arrived: the chat says so straight away. |
-| [`_sign_in_command`](../../backend/src/atlas/services/assistant.py#L417) (async) | `(s, row, action) → None` | Stop, or "I've signed in", on a run waiting for sign-in. It has no plan yet, so the executor isn't involved. |
-| [`_resume`](../../backend/src/atlas/services/assistant.py#L430) (async) | `(s, principal, run_id, action, payload) → None` | – |
-| [`_checkpointer`](../../backend/src/atlas/services/assistant.py#L459) | `(extra) → Callable[[Run], Awaitable[None]]` | Saves a run mid-flight, in its own session: parallel steps can ask at once, and the job's session is theirs. |
-| [`_pause_limit`](../../backend/src/atlas/services/assistant.py#L472) | `(kind) → float` | – |
-| [`_pick_up_abandoned`](../../backend/src/atlas/services/assistant.py#L490) (async) | `(abandoned_after) → None` | – |
-| [`_expire_paused`](../../backend/src/atlas/services/assistant.py#L500) (async) | `() → None` | – |
-| [`_recover`](../../backend/src/atlas/services/assistant.py#L516) (async) | `(s, principal, run_id) → None` | – |
-| [`_save`](../../backend/src/atlas/services/assistant.py#L534) (async) | `(s, run, ctx, cache, extra) → None` | – |
-| [`_index_mcp`](../../backend/src/atlas/services/assistant.py#L581) (async) | `(s, principal, server_id) → None` | – |
-| [`_enrich_mcp`](../../backend/src/atlas/services/assistant.py#L600) (async) | `(s, principal, server_id, names) → None` | – |
+| [`_heartbeat`](../../backend/src/atlas/services/assistant.py#L245) (async) | `(run_id) → None` | – |
+| [`_handle_job`](../../backend/src/atlas/services/assistant.py#L254) (async) | `(job) → None` | – |
+| [`_start`](../../backend/src/atlas/services/assistant.py#L279) (async) | `(s, principal, run_id) → None` | – |
+| [`_unsigned_servers`](../../backend/src/atlas/services/assistant.py#L358) (async) | `(s, user_id, request) → tuple[list[Any], list[Any]]` | The person's servers still waiting for sign-in that the request names, and all of them. |
+| [`_wait_for_sign_in`](../../backend/src/atlas/services/assistant.py#L365) (async) | `(s, principal, row, servers) → None` | – |
+| [`_plan_again`](../../backend/src/atlas/services/assistant.py#L378) (async) | `(s, row) → bool` | A run waiting for sign-in, planned now if every server it waits for has its tools. False if one doesn't. |
+| [`_after_tools_read`](../../backend/src/atlas/services/assistant.py#L393) (async) | `(user_id, server_id) → None` | – |
+| [`_signed_in`](../../backend/src/atlas/services/assistant.py#L402) (async) | `(user_id, run_id, auth_ref) → None` | The sign-in for a server this request waits for just arrived: the chat says so straight away. |
+| [`_sign_in_command`](../../backend/src/atlas/services/assistant.py#L420) (async) | `(s, row, action) → None` | Stop, or "I've signed in", on a run waiting for sign-in. It has no plan yet, so the executor isn't involved. |
+| [`_resume`](../../backend/src/atlas/services/assistant.py#L433) (async) | `(s, principal, run_id, action, payload) → None` | – |
+| [`_checkpointer`](../../backend/src/atlas/services/assistant.py#L462) | `(extra) → Callable[[Run], Awaitable[None]]` | Saves a run mid-flight, in its own session: parallel steps can ask at once, and the job's session is theirs. |
+| [`_pause_limit`](../../backend/src/atlas/services/assistant.py#L475) | `(kind) → float` | – |
+| [`_pick_up_abandoned`](../../backend/src/atlas/services/assistant.py#L493) (async) | `(abandoned_after) → None` | – |
+| [`_expire_paused`](../../backend/src/atlas/services/assistant.py#L503) (async) | `() → None` | – |
+| [`_recover`](../../backend/src/atlas/services/assistant.py#L519) (async) | `(s, principal, run_id) → None` | – |
+| [`_save`](../../backend/src/atlas/services/assistant.py#L537) (async) | `(s, run, ctx, cache, extra) → None` | – |
+| [`_index_mcp`](../../backend/src/atlas/services/assistant.py#L584) (async) | `(s, principal, server_id) → None` | – |
+| [`_enrich_mcp`](../../backend/src/atlas/services/assistant.py#L603) (async) | `(s, principal, server_id, names) → None` | – |
 
 </details>
 
@@ -111,14 +112,14 @@ What the assistant uses, and nothing more. The container provides it (container.
 
 | Name | Arguments | What it does |
 |---|---|---|
-| [`_stored`](../../backend/src/atlas/services/assistant.py#L611) (async) | `(s, run_id, snap) → dict[str, Any]` | The snapshot with each large result replaced by a reference to its row. A run is saved many times while it works; a big file read would otherwise be rewritten (and re-encrypted) at every save. Unchanged results aren't written again. |
-| [`_loaded`](../../backend/src/atlas/services/assistant.py#L627) (async) | `(s, run_id, snap) → dict[str, Any]` | – |
+| [`_stored`](../../backend/src/atlas/services/assistant.py#L614) (async) | `(s, run_id, snap) → dict[str, Any]` | The snapshot with each large result replaced by a reference to its row. A run is saved many times while it works; a big file read would otherwise be rewritten (and re-encrypted) at every save. Unchanged results aren't written again. |
+| [`_loaded`](../../backend/src/atlas/services/assistant.py#L630) (async) | `(s, run_id, snap) → dict[str, Any]` | – |
 
 </details>
 
 Constants: `HEARTBEAT_S`, `ABANDONED_S`, `SWEEP_S`, `MAX_RECOVERIES`, `STORED_ABOVE`
 
-Uses: [core.changes](core.md#atlas-core-changes), [core.config](core.md#atlas-core-config), [core.errors](core.md#atlas-core-errors), [core.logging](core.md#atlas-core-logging), [core.security](core.md#atlas-core-security), [domain.guardrails.input_guard](domain.md#atlas-domain-guardrails-inputguard), [domain.models](domain.md#atlas-domain-models), [domain.session_cache](domain.md#atlas-domain-sessioncache), [infra.adapters.base](infra.md#atlas-infra-adapters-base), [infra.adapters.http](infra.md#atlas-infra-adapters-http), [infra.adapters.mcp](infra.md#atlas-infra-adapters-mcp), [infra.adapters.mcp_local](infra.md#atlas-infra-adapters-mcplocal), [infra.adapters.native](infra.md#atlas-infra-adapters-native), [infra.db.repositories](infra.md#atlas-infra-db-repositories), [infra.db.session](infra.md#atlas-infra-db-session), [infra.llm.base](infra.md#atlas-infra-llm-base), [infra.queue.jobs](infra.md#atlas-infra-queue-jobs), [services.catalog](services.md#atlas-services-catalog), [services.connections](services.md#atlas-services-connections), [services.conversation](services.md#atlas-services-conversation), [services.elicit](services.md#atlas-services-elicit), [services.executor](services.md#atlas-services-executor), [services.mcp_auth](services.md#atlas-services-mcpauth), [services.models](services.md#atlas-services-models), [services.onboarding](services.md#atlas-services-onboarding), [services.planner](services.md#atlas-services-planner), [services.policies](services.md#atlas-services-policies), [services.preferences](services.md#atlas-services-preferences), [services.search.router](services.md#atlas-services-search-router), [services.search.tool_index](services.md#atlas-services-search-toolindex)
+Uses: [core.changes](core.md#atlas-core-changes), [core.config](core.md#atlas-core-config), [core.errors](core.md#atlas-core-errors), [core.logging](core.md#atlas-core-logging), [core.security](core.md#atlas-core-security), [domain.guardrails.input_guard](domain.md#atlas-domain-guardrails-inputguard), [domain.models](domain.md#atlas-domain-models), [domain.session_cache](domain.md#atlas-domain-sessioncache), [infra.adapters.base](infra.md#atlas-infra-adapters-base), [infra.adapters.http](infra.md#atlas-infra-adapters-http), [infra.adapters.mcp](infra.md#atlas-infra-adapters-mcp), [infra.adapters.mcp_local](infra.md#atlas-infra-adapters-mcplocal), [infra.adapters.native](infra.md#atlas-infra-adapters-native), [infra.db.repositories](infra.md#atlas-infra-db-repositories), [infra.db.session](infra.md#atlas-infra-db-session), [infra.llm.base](infra.md#atlas-infra-llm-base), [infra.queue.jobs](infra.md#atlas-infra-queue-jobs), [services.catalog](services.md#atlas-services-catalog), [services.connections](services.md#atlas-services-connections), [services.conversation](services.md#atlas-services-conversation), [services.elicit](services.md#atlas-services-elicit), [services.executor](services.md#atlas-services-executor), [services.mcp_auth](services.md#atlas-services-mcpauth), [services.models](services.md#atlas-services-models), [services.onboarding](services.md#atlas-services-onboarding), [services.planner](services.md#atlas-services-planner), [services.policies](services.md#atlas-services-policies), [services.preferences](services.md#atlas-services-preferences), [services.search.router](services.md#atlas-services-search-router), [services.search.tool_index](services.md#atlas-services-search-toolindex), [services.storage](services.md#atlas-services-storage)
 
 Used by: [container](core.md#atlas-container), [services.flow](services.md#atlas-services-flow)
 
@@ -478,7 +479,7 @@ Used by: [api.deps](entry-points.md#atlas-api-deps), [api.v1.auth](entry-points.
 
 #### class `LiveQuestions`
 
-Questions a running step is waiting on right now, by run: an answer sent while the call is still open goes straight to it, without the run having to pause and start the step again. In-process only: a run working in another process (cloud workers) pauses instead (Executor.elicit_wait_s = 0).
+Questions a running step is waiting on right now, by run: an answer sent while the call is still open goes straight to it, without the run having to pause and start the step again. With Executor.elicit_wait_s = 0 the run always pauses instead.
 
 | Name | Arguments | What it does |
 |---|---|---|
@@ -1118,6 +1119,63 @@ Uses: [infra.db.repositories](infra.md#atlas-infra-db-repositories)
 
 Used by: [container](core.md#atlas-container)
 
+<a id="atlas-services-storage"></a>
+
+### services.storage
+
+[`backend/src/atlas/services/storage.py`](../../backend/src/atlas/services/storage.py) · 254 lines
+
+> How much room Atlas takes on this computer, and keeping it inside the limit the person sets.
+>
+> Everything Atlas keeps lives in its data folder (~/.atlas): the database, the file library's index, logs. Left
+> alone it only grows, so a clean-up runs at startup and every hour:
+>
+> - finished runs older than `details_days` keep what their chat shows (request, plan, reply) and lose the rest:
+>   stored tool results, the step-by-step trace, undo;
+> - chats untouched for `chats_days` are removed (0: kept forever, the default);
+> - audit entries older than `audit_days` are removed (0: kept forever);
+> - a local MCP server's log is cut back to its last `log_mb`;
+> - finished sign-in attempts and expired sign-in tokens go.
+>
+> The limit (`limit_mb`) counts the whole data folder. Past 80% the app warns. Past 90% the clean-up also clears the
+> details of every finished run, the cheapest thing to lose. Full (the limit reached, or less than `min_free_mb`
+> left on the disk): no new requests start and file indexing pauses, until there's room again. Runs already working
+> finish; nothing a person made (a chat, a memory, a file) is removed to make room. Settings are app-wide (one
+> computer, one data folder), kept in app_meta, and only the owner or an admin changes them.
+
+#### class `StorageSettings`
+
+#### class `StorageService`
+
+| Name | Arguments | What it does |
+|---|---|---|
+| [`__init__`](../../backend/src/atlas/services/storage.py#L57) | `(settings, db, library) → None` | – |
+| [`get`](../../backend/src/atlas/services/storage.py#L65) (async) | `(s) → StorageSettings` | The saved settings over the defaults. |
+| [`put`](../../backend/src/atlas/services/storage.py#L78) (async) | `(s, changes) → StorageSettings` | Change some settings, each checked against its allowed range; the rest stay. |
+| [`measure`](../../backend/src/atlas/services/storage.py#L125) (async) | `(s, cfg) → dict[str, Any]` | Where the room goes, against the limit, and whether Atlas is ok, near the limit, or full. |
+| [`check_room`](../../backend/src/atlas/services/storage.py#L140) (async) | `() → None` | Before a new request: refuse it while storage is full (measured at most a minute ago). |
+| [`tidy`](../../backend/src/atlas/services/storage.py#L154) (async) | `(*, now) → dict[str, Any]` | One clean-up pass, then a fresh measurement; pauses or resumes file indexing to match. |
+| [`keep_tidy`](../../backend/src/atlas/services/storage.py#L241) (async) | `() → None` | Clean up at startup and every hour, for as long as the app runs. |
+| [`view`](../../backend/src/atlas/services/storage.py#L250) | `(cfg, usage) → dict[str, Any]` | What the Storage settings show: the settings, their defaults and ranges, and the measurement. |
+
+<details><summary>5 internal methods</summary>
+
+| Name | Arguments | What it does |
+|---|---|---|
+| [`_files`](../../backend/src/atlas/services/storage.py#L96) | `() → dict[str, int]` | Bytes in the data folder: the database, the library's index, logs, and everything else. |
+| [`_state`](../../backend/src/atlas/services/storage.py#L120) | `(used, limit, free, min_free) → str` | – |
+| [`_cut_logs`](../../backend/src/atlas/services/storage.py#L190) | `(keep) → int` | Cut each log longer than `keep` bytes back to its last `keep` bytes, from the start of a line. |
+| [`_compact`](../../backend/src/atlas/services/storage.py#L211) (async) | `() → None` | Give freed space back to the disk: fold the write-ahead log in, and rewrite the file when much is free. |
+| [`_library_follows`](../../backend/src/atlas/services/storage.py#L225) (async) | `(s, state) → None` | Full: pause file indexing (remembering it was storage that paused it). Room again: resume it, unless the person had paused it themselves. |
+
+</details>
+
+Constants: `DAY`, `MB`, `KEY`, `TIDY_S`, `FRESH_S`, `LIMITS`
+
+Uses: [core.config](core.md#atlas-core-config), [core.errors](core.md#atlas-core-errors), [core.logging](core.md#atlas-core-logging), [infra.db.repositories](infra.md#atlas-infra-db-repositories), [infra.db.session](infra.md#atlas-infra-db-session)
+
+Used by: [container](core.md#atlas-container), [services.assistant](services.md#atlas-services-assistant)
+
 ## atlas/services/search/
 
 Finding the right tools for a request: a keyword index (BM25), a vector index with several views per tool, and the per-person router that filters by permission.
@@ -1189,7 +1247,7 @@ Used by: [api.v1.tools](entry-points.md#atlas-api-v1-tools), [services.assistant
 
 ### services.search.tool_index
 
-[`backend/src/atlas/services/search/tool_index.py`](../../backend/src/atlas/services/search/tool_index.py) · 168 lines
+[`backend/src/atlas/services/search/tool_index.py`](../../backend/src/atlas/services/search/tool_index.py) · 158 lines
 
 > Multi-view tool index with hybrid search.
 >
@@ -1198,25 +1256,25 @@ Used by: [api.v1.tools](entry-points.md#atlas-api-v1-tools), [services.assistant
 > user's embedding space. A query is matched against views; scores collapse to the tool by
 > best view; BM25 and vector rankings are fused with reciprocal rank fusion.
 >
-> Vectors: pgvector cosine distance inside Postgres (cloud) or numpy in-process (SQLite).
+> Vectors: cosine similarity with numpy, in this process, over the vectors stored in SQLite.
 
 #### class `ToolIndex`
 
 | Name | Arguments | What it does |
 |---|---|---|
-| [`__init__`](../../backend/src/atlas/services/search/tool_index.py#L53) | `(is_postgres) → None` | – |
-| [`index_tool`](../../backend/src/atlas/services/search/tool_index.py#L59) (async) | `(s, tool_id, card, embedder) → int` | Store a tool's views and their embeddings, replacing the old ones. |
-| [`ensure_space`](../../backend/src/atlas/services/search/tool_index.py#L67) (async) | `(s, tool_ids, embedder) → int` | Embed any visible views not yet embedded in this space (lazy backfill when a user brings a new embedding model, or after system tools change). |
-| [`search`](../../backend/src/atlas/services/search/tool_index.py#L78) (async) | `(s, tools, query, embedder, *, version, k, boost_apps, allowed) → list[ToolCard]` | The tools that best match a query: keyword and vector rankings fused, views collapsed to tools, apps the chat uses boosted. |
-| [`invalidate`](../../backend/src/atlas/services/search/tool_index.py#L156) | `() → None` | Drop the in-memory indexes; they're rebuilt on the next search. |
+| [`__init__`](../../backend/src/atlas/services/search/tool_index.py#L52) | `() → None` | – |
+| [`index_tool`](../../backend/src/atlas/services/search/tool_index.py#L57) (async) | `(s, tool_id, card, embedder) → int` | Store a tool's views and their embeddings, replacing the old ones. |
+| [`ensure_space`](../../backend/src/atlas/services/search/tool_index.py#L65) (async) | `(s, tool_ids, embedder) → int` | Embed any visible views not yet embedded in this space (lazy backfill when a user brings a new embedding model, or after system tools change). |
+| [`search`](../../backend/src/atlas/services/search/tool_index.py#L76) (async) | `(s, tools, query, embedder, *, version, k, boost_apps, allowed) → list[ToolCard]` | The tools that best match a query: keyword and vector rankings fused, views collapsed to tools, apps the chat uses boosted. |
+| [`invalidate`](../../backend/src/atlas/services/search/tool_index.py#L146) | `() → None` | Drop the in-memory indexes; they're rebuilt on the next search. |
 
 <details><summary>3 internal methods</summary>
 
 | Name | Arguments | What it does |
 |---|---|---|
-| [`_bm25_rank`](../../backend/src/atlas/services/search/tool_index.py#L99) (async) | `(s, user_id, tool_ids, query, version) → list[str]` | – |
-| [`_vector_rank`](../../backend/src/atlas/services/search/tool_index.py#L117) (async) | `(s, tool_ids, query, embedder, version) → list[str]` | – |
-| [`_space_matrix`](../../backend/src/atlas/services/search/tool_index.py#L141) (async) | `(s, space, version) → tuple[list[str], np.ndarray]` | – |
+| [`_bm25_rank`](../../backend/src/atlas/services/search/tool_index.py#L97) (async) | `(s, user_id, tool_ids, query, version) → list[str]` | – |
+| [`_vector_rank`](../../backend/src/atlas/services/search/tool_index.py#L115) (async) | `(s, tool_ids, query, embedder, version) → list[str]` | – |
+| [`_space_matrix`](../../backend/src/atlas/services/search/tool_index.py#L131) (async) | `(s, space, version) → tuple[list[str], np.ndarray]` | – |
 
 </details>
 
@@ -1224,9 +1282,9 @@ Used by: [api.v1.tools](entry-points.md#atlas-api-v1-tools), [services.assistant
 
 | Name | Arguments | What it does |
 |---|---|---|
-| [`build_views`](../../backend/src/atlas/services/search/tool_index.py#L29) | `(card) → list[tuple[str, str]]` | The texts a tool is found by, each embedded on its own: its description, each example request and each capability. |
-| [`rrf`](../../backend/src/atlas/services/search/tool_index.py#L43) | `(*rankings, k) → dict[str, float]` | Reciprocal rank fusion: merge several best-first rankings into one score per item. |
-| [`card_from_row`](../../backend/src/atlas/services/search/tool_index.py#L162) | `(row) → ToolCard` | A tool card from its database row. |
+| [`build_views`](../../backend/src/atlas/services/search/tool_index.py#L28) | `(card) → list[tuple[str, str]]` | The texts a tool is found by, each embedded on its own: its description, each example request and each capability. |
+| [`rrf`](../../backend/src/atlas/services/search/tool_index.py#L42) | `(*rankings, k) → dict[str, float]` | Reciprocal rank fusion: merge several best-first rankings into one score per item. |
+| [`card_from_row`](../../backend/src/atlas/services/search/tool_index.py#L152) | `(row) → ToolCard` | A tool card from its database row. |
 
 Constants: `MAX_VIEWS_PER_TOOL`
 

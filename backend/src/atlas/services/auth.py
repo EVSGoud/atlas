@@ -263,7 +263,7 @@ class AuthService:
             raise Unauthorized("account no longer exists")
         return {"user_id": user.id, "email": user.email, "role": user.role, "scopes": list(user.scopes),
                 "email_verified": user.email_verified_at is not None, "created_at": user.created_at,
-                "mode": self.settings.mode, "single_user": bool(self.settings.single_user)}
+                "single_user": bool(self.settings.single_user)}
 
     # ------------------------------------------------------------ device tokens
     async def issue_device_token(self, s: AsyncSession, user_id: str, name: str, scopes: list[str]) -> dict[str, str]:

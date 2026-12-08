@@ -270,7 +270,7 @@ async def test_existing_installs_get_the_new_tool_settings(tmp_path) -> None:
 
     url = f"sqlite+aiosqlite:///{tmp_path / 'atlas.db'}"
     migrate(url)
-    settings = Settings(mode="local", single_user=False, data_dir=tmp_path, database_url=url)
+    settings = Settings(single_user=False, data_dir=tmp_path, database_url=url)
     find = select(m.ToolRow).where(m.ToolRow.name == "laptop__open")
 
     c = Container(settings, plugins=["atlas.plugins.laptop"])

@@ -55,7 +55,7 @@ CONVERT = {"id": "n2", "type": "tool", "capability": "convert pdf to word", "dep
 
 @pytest.fixture
 async def app(db_url, tmp_path) -> AsyncIterator[tuple[Container, httpx.AsyncClient]]:
-    settings = Settings(mode="local", single_user=False, data_dir=tmp_path, database_url=db_url, tool_budget=2)  # 2 pinned
+    settings = Settings(single_user=False, data_dir=tmp_path, database_url=db_url, tool_budget=2)  # 2 pinned
     c = Container(settings, plugins=["examples.flight_delay.world", "tests.integration.test_scope_expansion:register_extra"],
                   retry_delay=0.0)
     await c.startup()

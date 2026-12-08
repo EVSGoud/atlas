@@ -103,7 +103,7 @@ def tool(name: str, path: str, auth_ref: str, scheme: dict) -> ToolCard:
 @pytest.fixture
 async def world(db_url, tmp_path):
     provider = Provider()
-    settings = Settings(mode="local", single_user=False, data_dir=tmp_path, database_url=db_url, public_base_url="http://127.0.0.1")
+    settings = Settings(single_user=False, data_dir=tmp_path, database_url=db_url, public_base_url="http://127.0.0.1")
     c = Container(settings, retry_delay=0.0)
     to_provider = httpx.AsyncClient(transport=httpx.ASGITransport(app=provider.app))
     c.oauth.http = to_provider                      # token exchange and refresh

@@ -12,7 +12,7 @@ Section map: 1 What it is · 2 System map · 3 One request, end to end · 4 Data
 
 Atlas is an assistant that **plans before it acts**. A person types a request; a model turns it into a small graph of steps (tool calls and reasoning steps); code checks the graph, runs it with checks before and after every step, and has a model rethink a step when it goes wrong. Everything that changes something is journaled so it can be undone.
 
-- **Local-first.** The default is one person's desktop app (`ATLAS_MODE=local`, single user, SQLite in `~/.atlas`). The same code also runs as a multi-user cloud service (Postgres + pgvector, Redis, workers).
+- **Local only.** One person's app on their own computer (single user, SQLite in `~/.atlas`, keys in the OS keychain). The multi-user server version was removed and archived under the git tag `archive/cloud-mode`.
 - **Bring your own model.** Each user saves model profiles (`main`, `small`, `embedding`). Anything that speaks the OpenAI Chat Completions API works (Ollama, LM Studio, Groq, OpenRouter, vLLM…), plus Anthropic, Gemini and Voyage embeddings. There are no vendor SDKs; providers are plain HTTP.
 - **Tools come from a registry.** Native Python tools (the laptop and file-library plugins), HTTP endpoints (including 968 imported ACI.dev tools), and MCP servers all become the same `ToolCard` with a `Binding` that says how to call it.
 - **The model proposes, code decides.** A model never executes anything. It returns schema-checked JSON; code validates it, applies policy, asks the user where needed, and performs the call.
@@ -43,14 +43,14 @@ Stack: Python 3.11, FastAPI, SQLAlchemy (async) + Alembic, Pydantic, httpx, sent
 
 Dependencies point inward: `api → services → domain`; `services → infra` for I/O; `domain` imports nothing else. `container.py` builds every service once from `Settings`.
 
-| | local (default) | cloud |
-|---|---|---|
-| Database | SQLite in `~/.atlas` (folder 0700) | Postgres |
-| Vectors | numpy in-process | pgvector |
-| Jobs | asyncio tasks in the API process | arq workers via Redis |
-| Sign-in | one built-in owner; one-time launch token or optional app-lock passphrase | accounts, email verification, sessions |
-| Secrets | JWT and Fernet keys in the OS keychain (file fallback) | provided by operator |
-| Laptop/file tools | on | refused (they would act on the server) |
+| | |
+|---|---|
+| Database | SQLite in `~/.atlas` (folder 0700) |
+| Vectors | numpy in-process |
+| Jobs | asyncio tasks in the app's own process |
+| Sign-in | one built-in owner; one-time launch token or optional app-lock passphrase (several accounts with `ATLAS_SINGLE_USER=false`) |
+| Secrets | JWT and Fernet keys in the OS keychain (file fallback) |
+| Laptop/file tools | on |
 
 Each user has their own tool set, policy engine, credential vault, model profiles and MCP adapter; a run is built from a `RunContext` for one user and the executor reads nothing outside it.
 
@@ -1077,13 +1077,13 @@ At the end (`_finish`) each *need* is checked: it is met when a step of its tool
 - **Recalled text is untrusted** too (earlier replies carry text from files and emails): cleaned, size-limited, fenced; a turn that reads like instructions is left out; a plan made with history is marked so values it didn't take from the current message count as outside data.
 - **Model replies are untrusted:** Pydantic checks per role, action allow-lists, questions cleaned before they reach the user.
 - **Policy** at bind time and at call time (section 5); financial tools are never offered.
-- **Network:** in cloud mode user-supplied URLs must be https and not private/reserved; HTTP/MCP checked at call time and at redirects.
-- **Accounts:** scrypt password hashing, lockout after 5 failures, 15-minute access tokens bound to a revocable session, single-use refresh tokens (reuse ends the session), same response for known/unknown emails, per-IP and per-user rate limits (Redis in cloud). Local mode refuses non-loopback `Host`/`Origin` (DNS rebinding) and won't listen on a network address.
+- **Network:** the app answers only this computer; HTTP/MCP addresses are checked at call time and at redirects (`ATLAS_ALLOW_PRIVATE_ENDPOINTS=false` also refuses private/reserved ones).
+- **Accounts:** scrypt password hashing, lockout after 5 failures, 15-minute access tokens bound to a revocable session, single-use refresh tokens (reuse ends the session), same response for known/unknown emails, per-client and per-user rate limits. The app refuses non-loopback `Host`/`Origin` (DNS rebinding) and won't listen on a network address.
 - **At rest:** credentials and run/chat/audit content encrypted (Fernet); keys in the OS keychain (a copy of the data folder alone cannot decrypt). Eval result files are scrubbed of the home folder.
 
 ## 13. Durability, API, configuration and tests
 
-**Durable runs.** Saved after each wave, after every call with side effects, and at each undo. A running job writes a heartbeat every 30 s; no heartbeat for 2 minutes means the worker is gone. A sweeper (at startup and every minute) takes each abandoned run exactly once (a conditional update) and continues it: finished steps stay finished, reads run again, anything left in `inflight` comes back to the user whatever they approved earlier. After 3 restarts the run fails. A redelivered queue job does nothing.
+**Durable runs.** Saved after each wave, after every call with side effects, and at each undo. A running job writes a heartbeat every 30 s; no heartbeat for 2 minutes means the job is gone. A sweeper (at startup and every minute) takes each abandoned run exactly once (a conditional update) and continues it: finished steps stay finished, reads run again, anything left in `inflight` comes back to the user whatever they approved earlier. After 3 restarts the run fails. A second start of the same run does nothing.
 
 **Live updates.** `GET /v1/runs/{id}/events` and `/v1/library/events` are server-sent events; a run's stream wakes as soon as this process saves it, and otherwise re-checks every 2 s. `GET /v1/runs/{id}/flow` returns a run as a graph (steps, the fields that pass along each arrow, exact arguments and results from the audit trail, timings, every decision).
 
@@ -1101,11 +1101,11 @@ At the end (`_finish`) each *need* is checked: it is met when a step of its tool
 | Library | status, events, suggestions, browse, estimate, folders CRUD, preferences, start/pause/cancel actions, failures |
 | Setup | `GET /setup`, `POST /setup/complete` |
 
-**Key settings** (`core/config.py`, env prefix `ATLAS_`): `mode`, `data_dir`, `database_url`, `single_user`, `keychain`, `default_llm_*` / `default_embedding_*` (provider, base URL, key, model, structured mode), `tool_budget` (25), `max_llm_calls_per_run` (30), `max_tool_calls_per_run` (60), `run_timeout_s` (600), `approval_ttl_s` (24 h), `question_ttl_s` (7 d), `confirm_outbound` (true), `connect_mode` (`at_step`), `chat_rate_per_min`, `laptop_root`, `library_roots`, `ollama_*`, `allow_private_endpoints`, SMTP and OAuth client settings.
+**Key settings** (`core/config.py`, env prefix `ATLAS_`): `data_dir`, `database_url`, `single_user`, `keychain`, `default_llm_*` / `default_embedding_*` (provider, base URL, key, model, structured mode), `tool_budget` (25), `max_llm_calls_per_run` (30), `max_tool_calls_per_run` (60), `run_timeout_s` (600), `approval_ttl_s` (24 h), `question_ttl_s` (7 d), `confirm_outbound` (true), `connect_mode` (`at_step`), `chat_rate_per_min`, `laptop_root`, `library_roots`, `ollama_*`, `allow_private_endpoints`, OAuth client settings.
 
 **Frontend.** Plain ES modules in `frontend/public/js` (core, auth, apps, folders, ui, one module per screen: chat, runs, flow, tools, registry, addtool, models, vault, library, account, setup), strict CSP, fonts served locally.
 
-**Tests and evals.** `backend/tests/unit` (401) covers the domain, planner (needs-first, expansion), executor (rethink, loops, atomic sections, parallel edits, durable runs, outbound approval, history taint, replies), tool adapters and the laptop sandbox, providers, auth and attack paths; `tests/integration` (132) runs API flows against SQLite (and Postgres in CI), OAuth against an in-process server, real-crash recovery. `backend/evals` replays a scripted world with failures against real models: `evals/runs` (whole runs, 11 cases) and `evals/planning` (48 checks). Recorded results for a local 8B model: 6/11 and 44/48 before the loop redesign, 7/11 and 43/48 after. **Runs against the hosted model now in use (Groq, openai/gpt-oss-120b) have not been recorded yet.**
+**Tests and evals.** `backend/tests/unit` (401) covers the domain, planner (needs-first, expansion), executor (rethink, loops, atomic sections, parallel edits, durable runs, outbound approval, history taint, replies), tool adapters and the laptop sandbox, providers, auth and attack paths; `tests/integration` (132) runs API flows against SQLite, OAuth against an in-process server, real-crash recovery. `backend/evals` replays a scripted world with failures against real models: `evals/runs` (whole runs, 11 cases) and `evals/planning` (48 checks). Recorded results for a local 8B model: 6/11 and 44/48 before the loop redesign, 7/11 and 43/48 after. **Runs against the hosted model now in use (Groq, openai/gpt-oss-120b) have not been recorded yet.**
 
 ## 14. Known gaps and questions for the reviewer
 
@@ -1122,7 +1122,7 @@ At the end (`_finish`) each *need* is checked: it is met when a step of its tool
 9. **Documents folder ambiguity:** on a machine with both `~\Documents` and `OneDrive\Documents`, the plain home one is what `Documents/…` means; the OneDrive one is described in the tool text.
 10. **Hosted-model evidence is thin:** the reply wording, rethink behaviour and planning with a hosted model are verified only by unit tests and manual runs; no recorded eval yet. The answer's new "personality" is untested across models.
 11. **`library.db` is not encrypted;** the keychain-held keys are not protected by the app-lock passphrase (that guards the UI).
-12. **Not built yet:** slow tools/agents that start a call and are checked later or call back; desktop shell (Tauri) and installers; Postgres full-text search instead of in-process BM25.
+12. **Not built yet:** slow tools/agents that start a call and are checked later or call back; desktop shell (Tauri) and installers; storage limits and clean-up.
 
 **Questions I would like a reviewer to answer**
 

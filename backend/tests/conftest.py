@@ -1,9 +1,6 @@
-"""Shared fixtures. Integration tests run against SQLite always, and also against Postgres +
-pgvector when ATLAS_TEST_PG_URL is set (CI sets it). Every test gets a freshly migrated
-database, so the Alembic migrations are exercised on both engines."""
+"""Shared fixtures. Every test gets a freshly migrated SQLite database, so the Alembic migrations run each time."""
 from __future__ import annotations
 
-import asyncio
 import os
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -18,40 +15,22 @@ from atlas.cli import migrate
 from atlas.container import Container
 from atlas.core.config import Settings
 
-PG_URL = os.getenv("ATLAS_TEST_PG_URL", "")
 os.environ.setdefault("ATLAS_KEYCHAIN", "false")       # tests don't fill the real OS keychain
 os.environ.setdefault("ATLAS_DEFAULT_EMBEDDING_PROVIDER", "hashing")   # deterministic, no model download
 DEMO_PLUGIN = "examples.flight_delay.world"
 PASSWORD = "long-password-1"
 
 
-def _reset_pg(url: str) -> None:
-    import sqlalchemy as sa
-    from sqlalchemy.ext.asyncio import create_async_engine
-
-    async def go() -> None:
-        eng = create_async_engine(url)
-        async with eng.begin() as conn:
-            await conn.execute(sa.text("DROP SCHEMA IF EXISTS public CASCADE"))
-            await conn.execute(sa.text("CREATE SCHEMA public"))
-        await eng.dispose()
-    asyncio.run(go())
-
-
-@pytest.fixture(params=["sqlite"] + (["postgres"] if PG_URL else []))
-def db_url(request: pytest.FixtureRequest, tmp_path: Path) -> str:
-    if request.param == "postgres":
-        _reset_pg(PG_URL)
-        url = PG_URL
-    else:
-        url = f"sqlite+aiosqlite:///{tmp_path / 'atlas.db'}"
+@pytest.fixture
+def db_url(tmp_path: Path) -> str:
+    url = f"sqlite+aiosqlite:///{tmp_path / 'atlas.db'}"
     migrate(url)
     return url
 
 
 @pytest.fixture
 def settings(db_url: str, tmp_path: Path) -> Settings:
-    return Settings(mode="local", single_user=False, data_dir=tmp_path, database_url=db_url)
+    return Settings(single_user=False, data_dir=tmp_path, database_url=db_url)
 
 
 @pytest.fixture

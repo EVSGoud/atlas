@@ -16,14 +16,13 @@ The backend package. Start with container.py (how it's wired) and services/assis
 
 ### cli
 
-[`backend/src/atlas/cli.py`](../../backend/src/atlas/cli.py) · 331 lines
+[`backend/src/atlas/cli.py`](../../backend/src/atlas/cli.py) · 320 lines
 
 > `atlas` command line.
 >
-> atlas serve [--open]   run the API (local mode applies migrations automatically; --open opens the app)
-> atlas open             open the running local app in the browser
-> atlas migrate          apply database migrations (cloud deployments run this once per release)
-> atlas worker           run a background worker (cloud mode)
+> atlas serve [--open]   run Atlas on this computer (applies migrations first; --open opens the app)
+> atlas open             open the running app in the browser
+> atlas migrate          apply database migrations
 > atlas create-admin     create an account from the terminal
 > atlas backup [PATH] [--with-keys]   back up the local data folder to a zip (see services/backup.py)
 > atlas restore PATH     restore a backup into ATLAS_DATA_DIR (stop Atlas first)
@@ -35,27 +34,27 @@ The backend package. Start with container.py (how it's wired) and services/assis
 
 | Name | Arguments | What it does |
 |---|---|---|
-| [`alembic_config`](../../backend/src/atlas/cli.py#L24) | `(url) → Any` | The Alembic configuration for the migrations, pointed at a database URL. |
-| [`migrate`](../../backend/src/atlas/cli.py#L34) | `(url) → None` | Bring the database schema up to date (`atlas migrate`). |
-| [`serve`](../../backend/src/atlas/cli.py#L40) | `(host, port, open_browser) → None` | Run Atlas: the API and, on the desktop, the web app (`atlas serve`); optionally open the browser. |
-| [`open_app`](../../backend/src/atlas/cli.py#L84) | `() → None` | Open the running desktop app in the browser (`atlas open`). |
-| [`library`](../../backend/src/atlas/cli.py#L106) | `(args) → None` | The `atlas library` commands: index folders, search, watch, and show stats. |
-| [`backup_or_restore`](../../backend/src/atlas/cli.py#L141) | `(args) → None` | `atlas backup` and `atlas restore`: save the data folder to a zip, or bring one back. |
-| [`main`](../../backend/src/atlas/cli.py#L259) | `(argv) → None` | The `atlas` command line: parses the command and runs it. |
+| [`alembic_config`](../../backend/src/atlas/cli.py#L23) | `(url) → Any` | The Alembic configuration for the migrations, pointed at a database URL. |
+| [`migrate`](../../backend/src/atlas/cli.py#L33) | `(url) → None` | Bring the database schema up to date (`atlas migrate`). |
+| [`serve`](../../backend/src/atlas/cli.py#L39) | `(host, port, open_browser) → None` | Run Atlas: the API and, on the desktop, the web app (`atlas serve`); optionally open the browser. |
+| [`open_app`](../../backend/src/atlas/cli.py#L82) | `() → None` | Open the running desktop app in the browser (`atlas open`). |
+| [`library`](../../backend/src/atlas/cli.py#L104) | `(args) → None` | The `atlas library` commands: index folders, search, watch, and show stats. |
+| [`backup_or_restore`](../../backend/src/atlas/cli.py#L139) | `(args) → None` | `atlas backup` and `atlas restore`: save the data folder to a zip, or bring one back. |
+| [`main`](../../backend/src/atlas/cli.py#L254) | `(argv) → None` | The `atlas` command line: parses the command and runs it. |
 
 <details><summary>5 internal functions</summary>
 
 | Name | Arguments | What it does |
 |---|---|---|
-| [`_open_when_ready`](../../backend/src/atlas/cli.py#L66) | `(health, url) → None` | Opens the browser once the server answers (url() is read then: the token may have rotated). |
-| [`_create_admin`](../../backend/src/atlas/cli.py#L97) (async) | `(email, password) → None` | Creates (or promotes) a verified admin. In cloud mode this is how the first admin is made. |
-| [`_import_aci`](../../backend/src/atlas/cli.py#L180) (async) | `(apps_dir, only) → None` | – |
-| [`_benchmark`](../../backend/src/atlas/cli.py#L208) (async) | `(cases, embedder, model) → None` | – |
-| [`_enrich`](../../backend/src/atlas/cli.py#L225) (async) | `(only, limit) → None` | LLM-written descriptions, example requests and when-not-to-use for imported catalog tools. |
+| [`_open_when_ready`](../../backend/src/atlas/cli.py#L64) | `(health, url) → None` | Opens the browser once the server answers (url() is read then: the token may have rotated). |
+| [`_create_admin`](../../backend/src/atlas/cli.py#L95) (async) | `(email, password) → None` | Creates (or promotes) a verified admin, for the several-accounts setup (ATLAS_SINGLE_USER=false). |
+| [`_import_aci`](../../backend/src/atlas/cli.py#L176) (async) | `(apps_dir, only) → None` | – |
+| [`_benchmark`](../../backend/src/atlas/cli.py#L203) (async) | `(cases, embedder, model) → None` | – |
+| [`_enrich`](../../backend/src/atlas/cli.py#L220) (async) | `(only, limit) → None` | LLM-written descriptions, example requests and when-not-to-use for imported catalog tools. |
 
 </details>
 
-Uses: [api.app](entry-points.md#atlas-api-app), [container](core.md#atlas-container), [core.config](core.md#atlas-core-config), [core.logging](core.md#atlas-core-logging), [infra.db.repositories](infra.md#atlas-infra-db-repositories), [infra.embeddings.providers](infra.md#atlas-infra-embeddings-providers), [infra.llm.providers](infra.md#atlas-infra-llm-providers), [integrations](integrations-and-plugins.md#atlas-integrations), [library](library.md#atlas-library), [services](services.md#atlas-services), [services.desktop](services.md#atlas-services-desktop), [services.onboarding](services.md#atlas-services-onboarding), [workers.arq_worker](entry-points.md#atlas-workers-arqworker)
+Uses: [api.app](entry-points.md#atlas-api-app), [container](core.md#atlas-container), [core.config](core.md#atlas-core-config), [core.logging](core.md#atlas-core-logging), [infra.db.repositories](infra.md#atlas-infra-db-repositories), [infra.embeddings.providers](infra.md#atlas-infra-embeddings-providers), [infra.llm.providers](infra.md#atlas-infra-llm-providers), [integrations](integrations-and-plugins.md#atlas-integrations), [library](library.md#atlas-library), [services](services.md#atlas-services), [services.desktop](services.md#atlas-services-desktop), [services.onboarding](services.md#atlas-services-onboarding)
 
 ## atlas/api/
 
@@ -78,33 +77,33 @@ The HTTP layer (FastAPI). app.py builds the app and its security headers; deps.p
 
 ### api.app
 
-[`backend/src/atlas/api/app.py`](../../backend/src/atlas/api/app.py) · 145 lines
+[`backend/src/atlas/api/app.py`](../../backend/src/atlas/api/app.py) · 149 lines
 
 > HTTP API factory. Every /v1 route except register/login/refresh needs a bearer token,
 > and the user id always comes from the token, never from the request.
 >
-> In local mode the server is reachable from every website open in the browser (they can all send requests
-> to 127.0.0.1), so it also refuses requests whose Host isn't this computer (DNS rebinding) and requests from
+> The server is reachable from every website open in the browser (they can all send requests to 127.0.0.1),
+> so it also refuses requests whose Host isn't this computer (DNS rebinding) and requests from
 > other sites' pages (Origin), on top of needing a token.
 
 #### Functions
 
 | Name | Arguments | What it does |
 |---|---|---|
-| [`create_app`](../../backend/src/atlas/api/app.py#L41) | `(c, *, limiter, run_startup) → FastAPI` | Build the FastAPI app around a container: security headers, error handling, the /v1 routes, the web app at /app on the desktop, and the startup and shutdown of the container and the run sweeper. |
+| [`create_app`](../../backend/src/atlas/api/app.py#L53) | `(c, *, limiter, run_startup) → FastAPI` | Build the FastAPI app around a container: security headers, error handling, the /v1 routes, the web app at /app on the desktop, and the startup and shutdown of the container and the run sweeper. |
 
 <details><summary>2 internal functions</summary>
 
 | Name | Arguments | What it does |
 |---|---|---|
-| [`_hostname`](../../backend/src/atlas/api/app.py#L37) | `(value) → str` | – |
-| [`_refuse`](../../backend/src/atlas/api/app.py#L143) | `(status, code, message) → JSONResponse` | – |
+| [`_hostname`](../../backend/src/atlas/api/app.py#L49) | `(value) → str` | – |
+| [`_refuse`](../../backend/src/atlas/api/app.py#L147) | `(status, code, message) → JSONResponse` | – |
 
 </details>
 
 Constants: `LOOPBACK`, `WEB_CSP`
 
-Uses: [api.deps](entry-points.md#atlas-api-deps), [api.v1](entry-points.md#atlas-api-v1), [container](core.md#atlas-container), [core.errors](core.md#atlas-core-errors), [core.logging](core.md#atlas-core-logging), [infra.queue.jobs](infra.md#atlas-infra-queue-jobs), [infra.ratelimit](infra.md#atlas-infra-ratelimit)
+Uses: [api.deps](entry-points.md#atlas-api-deps), [api.v1](entry-points.md#atlas-api-v1), [container](core.md#atlas-container), [core.errors](core.md#atlas-core-errors), [core.logging](core.md#atlas-core-logging), [infra.queue.jobs](infra.md#atlas-infra-queue-jobs)
 
 Used by: [cli](entry-points.md#atlas-cli)
 
@@ -134,7 +133,7 @@ Constants: `DB`
 
 Uses: [container](core.md#atlas-container), [core.errors](core.md#atlas-core-errors), [domain.models](domain.md#atlas-domain-models), [infra.ratelimit](infra.md#atlas-infra-ratelimit), [services.auth](services.md#atlas-services-auth), [services.desktop](services.md#atlas-services-desktop)
 
-Used by: [api.app](entry-points.md#atlas-api-app), [api.v1.auth](entry-points.md#atlas-api-v1-auth), [api.v1.chat](entry-points.md#atlas-api-v1-chat), [api.v1.connections](entry-points.md#atlas-api-v1-connections), [api.v1.conversations](entry-points.md#atlas-api-v1-conversations), [api.v1.library](entry-points.md#atlas-api-v1-library), [api.v1.models](entry-points.md#atlas-api-v1-models), [api.v1.policies](entry-points.md#atlas-api-v1-policies), [api.v1.preferences](entry-points.md#atlas-api-v1-preferences), [api.v1.setup](entry-points.md#atlas-api-v1-setup), [api.v1.tools](entry-points.md#atlas-api-v1-tools), [api.v1.vault](entry-points.md#atlas-api-v1-vault)
+Used by: [api.app](entry-points.md#atlas-api-app), [api.v1.auth](entry-points.md#atlas-api-v1-auth), [api.v1.chat](entry-points.md#atlas-api-v1-chat), [api.v1.connections](entry-points.md#atlas-api-v1-connections), [api.v1.conversations](entry-points.md#atlas-api-v1-conversations), [api.v1.library](entry-points.md#atlas-api-v1-library), [api.v1.models](entry-points.md#atlas-api-v1-models), [api.v1.policies](entry-points.md#atlas-api-v1-policies), [api.v1.preferences](entry-points.md#atlas-api-v1-preferences), [api.v1.setup](entry-points.md#atlas-api-v1-setup), [api.v1.storage](entry-points.md#atlas-api-v1-storage), [api.v1.tools](entry-points.md#atlas-api-v1-tools), [api.v1.vault](entry-points.md#atlas-api-v1-vault)
 
 <a id="atlas-api-streams"></a>
 
@@ -162,7 +161,7 @@ One file per area of the REST API. Routes only read the request, check scopes, c
 |---|---|
 | [__init__.py](#atlas-api-v1) | – |
 | [auth.py](#atlas-api-v1-auth) | Accounts and sign-in. |
-| [chat.py](#atlas-api-v1-chat) | Chat and runs. Runs execute in the background: POST /chat returns at once with a run id (status queued); follow it with GET /runs/{id}/events (server-sent events) or poll GET /runs/{id}. Pass ?wait=true to block until the run pauses or ends (handy locally and in tests; ignored by the cloud queue). |
+| [chat.py](#atlas-api-v1-chat) | Chat and runs. Runs execute in the background: POST /chat returns at once with a run id (status queued); follow it with GET /runs/{id}/events (server-sent events) or poll GET /runs/{id}. Pass ?wait=true to block until the run pauses or ends (handy in scripts and tests). |
 | [connections.py](#atlas-api-v1-connections) | The user's app connections (tokens they paste, or Nango-managed OAuth). |
 | [conversations.py](#atlas-api-v1-conversations) | Chats, so the app can list them and show them again, and the audit trail of what happened in them. |
 | [library.py](#atlas-api-v1-library) | The local file library: folders, indexing preferences and the background job (local mode, owner only). |
@@ -170,6 +169,7 @@ One file per area of the REST API. Routes only read the request, check scopes, c
 | [policies.py](#atlas-api-v1-policies) | The caller's own permission rules, plus their audit log. Org rules are admin-only. |
 | [preferences.py](#atlas-api-v1-preferences) | The caller's speed and cost settings (tools per request, tool descriptions, model tokens per request). |
 | [setup.py](#atlas-api-v1-setup) | First-run setup: what's done (a model, library folders) and whether the person finished the wizard. |
+| [storage.py](#atlas-api-v1-storage) | Storage: how much room Atlas takes on this computer, the limit and how long things are kept, and a clean-up now. |
 | [tools.py](#atlas-api-v1-tools) | Tool catalog for the caller: list, search, enable/disable, register one endpoint, add MCP servers and OpenAPI specs. |
 | [vault.py](#atlas-api-v1-vault) | The user's vault (credentials per app) and the connect flow a paused run links to. |
 
@@ -263,12 +263,11 @@ Uses: [api.deps](entry-points.md#atlas-api-deps), [container](core.md#atlas-cont
 
 ### api.v1.chat
 
-[`backend/src/atlas/api/v1/chat.py`](../../backend/src/atlas/api/v1/chat.py) · 120 lines
+[`backend/src/atlas/api/v1/chat.py`](../../backend/src/atlas/api/v1/chat.py) · 119 lines
 
 > Chat and runs. Runs execute in the background: POST /chat returns at once with a run id
 > (status queued); follow it with GET /runs/{id}/events (server-sent events) or poll GET /runs/{id}.
-> Pass ?wait=true to block until the run pauses or ends (handy locally and in tests; ignored by the
-> cloud queue).
+> Pass ?wait=true to block until the run pauses or ends (handy in scripts and tests).
 
 #### class `ChatBody(BaseModel)`
 
@@ -280,16 +279,16 @@ Uses: [api.deps](entry-points.md#atlas-api-deps), [container](core.md#atlas-cont
 
 | Name | Arguments | What it does |
 |---|---|---|
-| [`chat`](../../backend/src/atlas/api/v1/chat.py#L40) (async) · `post('/chat')` | `(body, wait, p, c, rl) → dict[str, Any]` | POST /v1/chat: send a message. The run starts in the background; the answer is its id and status at once. |
-| [`list_runs`](../../backend/src/atlas/api/v1/chat.py#L48) (async) · `get('/runs')` | `(p, s, c) → list[dict[str, Any]]` | GET /v1/runs: every request this person has sent, newest first. |
-| [`get_run`](../../backend/src/atlas/api/v1/chat.py#L55) (async) · `get('/runs/{run_id}')` | `(run_id, p, c) → dict[str, Any]` | GET /v1/runs/{id}: one run: its plan, the state of each step, what it's waiting for, and the reply. |
-| [`run_events`](../../backend/src/atlas/api/v1/chat.py#L64) (async) · `get('/runs/{run_id}/events')` | `(run_id, request, p, c) → StreamingResponse` | The run (and its trace) now and after every change, until it's settled. A run waiting for an app sign-in keeps streaming, because it resumes by itself. |
-| [`get_flow`](../../backend/src/atlas/api/v1/chat.py#L81) (async) · `get('/runs/{run_id}/flow')` | `(run_id, p, s) → dict[str, Any]` | The run as a graph: its steps, what passed between them, and each step's arguments, result and decisions. |
-| [`get_trace`](../../backend/src/atlas/api/v1/chat.py#L87) (async) · `get('/runs/{run_id}/trace')` | `(run_id, p, c) → list[dict[str, Any]]` | GET /v1/runs/{id}/trace: the run's event log, step by step. |
-| [`approve`](../../backend/src/atlas/api/v1/chat.py#L94) (async) · `post('/runs/{run_id}/approve')` | `(run_id, body, wait, p, c) → dict[str, Any]` | POST /v1/runs/{id}/approve: approve (or reject, per step or item) what a paused run is waiting to do. |
-| [`answer`](../../backend/src/atlas/api/v1/chat.py#L101) (async) · `post('/runs/{run_id}/answer')` | `(run_id, body, wait, p, c) → dict[str, Any]` | POST /v1/runs/{id}/answer: answer a run's question (Atlas's, or a tool's), or say an app is connected. |
-| [`stop`](../../backend/src/atlas/api/v1/chat.py#L108) (async) · `post('/runs/{run_id}/stop')` | `(run_id, wait, p, c) → dict[str, Any]` | Stop a request that's waiting on you (an approval, a question, a sign-in); what it changed is undone where it can be. It frees the chat for a new request. |
-| [`undo`](../../backend/src/atlas/api/v1/chat.py#L116) (async) · `post('/runs/{run_id}/undo')` | `(run_id, wait, p, c) → dict[str, Any]` | POST /v1/runs/{id}/undo: undo what a finished run changed, where the tools can. |
+| [`chat`](../../backend/src/atlas/api/v1/chat.py#L39) (async) · `post('/chat')` | `(body, wait, p, c, rl) → dict[str, Any]` | POST /v1/chat: send a message. The run starts in the background; the answer is its id and status at once. |
+| [`list_runs`](../../backend/src/atlas/api/v1/chat.py#L47) (async) · `get('/runs')` | `(p, s, c) → list[dict[str, Any]]` | GET /v1/runs: every request this person has sent, newest first. |
+| [`get_run`](../../backend/src/atlas/api/v1/chat.py#L54) (async) · `get('/runs/{run_id}')` | `(run_id, p, c) → dict[str, Any]` | GET /v1/runs/{id}: one run: its plan, the state of each step, what it's waiting for, and the reply. |
+| [`run_events`](../../backend/src/atlas/api/v1/chat.py#L63) (async) · `get('/runs/{run_id}/events')` | `(run_id, request, p, c) → StreamingResponse` | The run (and its trace) now and after every change, until it's settled. A run waiting for an app sign-in keeps streaming, because it resumes by itself. |
+| [`get_flow`](../../backend/src/atlas/api/v1/chat.py#L80) (async) · `get('/runs/{run_id}/flow')` | `(run_id, p, s) → dict[str, Any]` | The run as a graph: its steps, what passed between them, and each step's arguments, result and decisions. |
+| [`get_trace`](../../backend/src/atlas/api/v1/chat.py#L86) (async) · `get('/runs/{run_id}/trace')` | `(run_id, p, c) → list[dict[str, Any]]` | GET /v1/runs/{id}/trace: the run's event log, step by step. |
+| [`approve`](../../backend/src/atlas/api/v1/chat.py#L93) (async) · `post('/runs/{run_id}/approve')` | `(run_id, body, wait, p, c) → dict[str, Any]` | POST /v1/runs/{id}/approve: approve (or reject, per step or item) what a paused run is waiting to do. |
+| [`answer`](../../backend/src/atlas/api/v1/chat.py#L100) (async) · `post('/runs/{run_id}/answer')` | `(run_id, body, wait, p, c) → dict[str, Any]` | POST /v1/runs/{id}/answer: answer a run's question (Atlas's, or a tool's), or say an app is connected. |
+| [`stop`](../../backend/src/atlas/api/v1/chat.py#L107) (async) · `post('/runs/{run_id}/stop')` | `(run_id, wait, p, c) → dict[str, Any]` | Stop a request that's waiting on you (an approval, a question, a sign-in); what it changed is undone where it can be. It frees the chat for a new request. |
+| [`undo`](../../backend/src/atlas/api/v1/chat.py#L115) (async) · `post('/runs/{run_id}/undo')` | `(run_id, wait, p, c) → dict[str, Any]` | POST /v1/runs/{id}/undo: undo what a finished run changed, where the tools can. |
 
 Constants: `SETTLED`
 
@@ -486,6 +485,34 @@ Uses: [api.deps](entry-points.md#atlas-api-deps), [container](core.md#atlas-cont
 
 Uses: [api.deps](entry-points.md#atlas-api-deps), [container](core.md#atlas-container), [domain.models](domain.md#atlas-domain-models)
 
+<a id="atlas-api-v1-storage"></a>
+
+### api.v1.storage
+
+[`backend/src/atlas/api/v1/storage.py`](../../backend/src/atlas/api/v1/storage.py) · 54 lines
+
+> Storage: how much room Atlas takes on this computer, the limit and how long things are kept, and a clean-up now.
+
+#### class `StorageBody(BaseModel)`
+
+#### Functions
+
+| Name | Arguments | What it does |
+|---|---|---|
+| [`get_storage`](../../backend/src/atlas/api/v1/storage.py#L31) (async) · `get('')` | `(p, s, c) → dict[str, Any]` | GET /v1/storage: the settings, their defaults and ranges, and where the room goes right now. |
+| [`put_storage`](../../backend/src/atlas/api/v1/storage.py#L39) (async) · `put('')` | `(body, p, s, c) → dict[str, Any]` | PUT /v1/storage: change some settings (owner or admin); the rest stay. Takes effect at once. |
+| [`clean_now`](../../backend/src/atlas/api/v1/storage.py#L48) (async) · `post('/clean')` | `(p, s, c) → dict[str, Any]` | POST /v1/storage/clean: run the clean-up now (owner or admin), and say what it removed. |
+
+<details><summary>1 internal function</summary>
+
+| Name | Arguments | What it does |
+|---|---|---|
+| [`_admin`](../../backend/src/atlas/api/v1/storage.py#L25) | `(p) → None` | – |
+
+</details>
+
+Uses: [api.deps](entry-points.md#atlas-api-deps), [container](core.md#atlas-container), [core.errors](core.md#atlas-core-errors), [domain.models](domain.md#atlas-domain-models)
+
 <a id="atlas-api-v1-tools"></a>
 
 ### api.v1.tools
@@ -588,42 +615,3 @@ Uses: [api.deps](entry-points.md#atlas-api-deps), [container](core.md#atlas-cont
 </details>
 
 Uses: [api.deps](entry-points.md#atlas-api-deps), [container](core.md#atlas-container), [core.errors](core.md#atlas-core-errors), [domain.models](domain.md#atlas-domain-models), [services.mcp_auth](services.md#atlas-services-mcpauth), [services.oauth](services.md#atlas-services-oauth)
-
-## atlas/workers/
-
-The cloud worker process that runs background jobs from Redis.
-
-| File | What it's for |
-|---|---|
-| [__init__.py](#atlas-workers) | – |
-| [arq_worker.py](#atlas-workers-arqworker) | Cloud-mode worker: `atlas worker` (or `arq atlas.workers.arq_worker.WorkerSettings`). |
-
-<a id="atlas-workers"></a>
-
-### workers
-
-[`backend/src/atlas/workers/__init__.py`](../../backend/src/atlas/workers/__init__.py) · 1 lines
-
-<a id="atlas-workers-arqworker"></a>
-
-### workers.arq_worker
-
-[`backend/src/atlas/workers/arq_worker.py`](../../backend/src/atlas/workers/arq_worker.py) · 63 lines
-
-> Cloud-mode worker: `atlas worker` (or `arq atlas.workers.arq_worker.WorkerSettings`).
-
-#### class `WorkerSettings`
-
-#### Functions
-
-| Name | Arguments | What it does |
-|---|---|---|
-| [`startup`](../../backend/src/atlas/workers/arq_worker.py#L14) (async) | `(ctx) → None` | Start a worker: logging, and a container with its plugins. |
-| [`shutdown`](../../backend/src/atlas/workers/arq_worker.py#L23) (async) | `(ctx) → None` | Stop a worker's container. |
-| [`process_job`](../../backend/src/atlas/workers/arq_worker.py#L28) (async) | `(ctx, job) → None` | Run one job from the queue. A run's job delivered again after a worker died is skipped: the sweep picks the run up from its last save. |
-| [`purge_expired`](../../backend/src/atlas/workers/arq_worker.py#L41) (async) | `(ctx) → None` | Hourly: drop expired sessions, refresh tokens and email links. |
-| [`sweep_runs`](../../backend/src/atlas/workers/arq_worker.py#L50) (async) | `(ctx) → None` | Every minute: pick up runs whose worker died, and expire runs paused for too long. |
-
-Uses: [container](core.md#atlas-container), [core.config](core.md#atlas-core-config), [core.logging](core.md#atlas-core-logging), [infra.db.repositories](infra.md#atlas-infra-db-repositories)
-
-Used by: [cli](entry-points.md#atlas-cli)

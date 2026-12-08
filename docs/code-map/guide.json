@@ -17,12 +17,11 @@
       "key": "entry",
       "name": "Entry points",
       "color": "--l-entry",
-      "what": "Where requests come in: HTTP routes, the command line and the cloud worker. They read the request, call a service, and shape the answer.",
+      "what": "Where requests come in: HTTP routes and the command line. They read the request, call a service, and shape the answer.",
       "pkgs": [
         "atlas/api",
         "atlas/api/v1",
-        "atlas/cli.py",
-        "atlas/workers"
+        "atlas/cli.py"
       ]
     },
     {
@@ -83,7 +82,6 @@
     "plugins": 4,
     "container": 5,
     "api": 6,
-    "workers": 6,
     "cli": 7
   },
   "layer_of": {
@@ -96,7 +94,6 @@
     "plugins": "svc",
     "container": "wire",
     "api": "entry",
-    "workers": "entry",
     "cli": "entry",
     "frontend": "front",
     "tests": "core"
@@ -112,18 +109,17 @@
     "atlas/domain/guardrails": "Safety checks on text: input from the person, output from tools (always data, never instructions), injection patterns and tool poisoning.",
     "atlas/infra": "Adapters to the outside world. Each folder hides one kind of outside system behind a small interface.",
     "atlas/infra/adapters": "How a tool is actually called: MCP servers (remote, or programs on this computer), HTTP endpoints, and native Python tools. base.py is the interface and the per-person credential vault.",
-    "atlas/infra/db": "The database: tables (models.py), sessions, column types that work on SQLite and Postgres, and Alembic migrations.",
+    "atlas/infra/db": "The database: tables (models.py), sessions, column types (encrypted text and JSON, vectors) for SQLite, and Alembic migrations.",
     "atlas/infra/db/repositories": "Data access, one file per area. A repository for someone's data is created with their user id and every query filters on it, so one person never sees another's rows.",
     "atlas/infra/db/migrations": "Alembic migrations: the database schema, one numbered step at a time.",
     "atlas/infra/llm": "Model providers over plain HTTP (no vendor SDKs), the prompts, and the checked shapes every model answer must have.",
     "atlas/infra/embeddings": "Embedding providers. Each has its own space id, and vectors from different spaces are never compared.",
-    "atlas/infra/queue": "Background jobs: in the API process on the desktop, or through Redis to workers in the cloud. Jobs for one run never overlap.",
+    "atlas/infra/queue": "Background jobs, run as tasks in the app's own process. Jobs for one run never overlap.",
     "atlas/integrations": "Outside catalogs: importing ACI.dev's tools, the official MCP Registry client, and the tool-discovery benchmark.",
     "atlas/library": "The local file library: indexes folders of documents, images, audio and notes into one SQLite file and searches them by meaning. It runs its heavy models in a separate process.",
     "atlas/plugins": "Optional built-in tools, enabled by settings: laptop control (files, apps, clipboard) and library search.",
-    "atlas/workers": "The cloud worker process that runs background jobs from Redis.",
     "atlas/core": "The foundation every layer may use: settings from the environment, error types with stable codes, logging with secrets redacted, encryption and outbound URL checks.",
-    "frontend": "The web app, deployable on its own (nginx image) or served by the backend at /app.",
+    "frontend": "The web app, served by the backend at /app.",
     "frontend/public": "The web app as served: index.html, app.css, fonts and app icons.",
     "frontend/public/js": "Shared plumbing for the screens: the API client and session (core.js), sign-in (auth.js), UI helpers and generated icon data.",
     "frontend/public/js/views": "One file per screen. Each exports load(), which main.js calls when you open that screen.",
@@ -161,7 +157,7 @@
         [
           "atlas.infra.queue.jobs",
           "enqueue",
-          "On the desktop the job runs as a task in the same process; in the cloud it goes through Redis to a worker."
+          "The job runs as a task in the same process."
         ],
         [
           "atlas.services.assistant",
@@ -456,7 +452,7 @@
         [
           "atlas.services.assistant",
           "keep_sweeping",
-          "Every minute: picks up runs whose worker died, and expires pauses nobody answered."
+          "Every minute: picks up runs whose job died, and expires pauses nobody answered."
         ]
       ]
     }

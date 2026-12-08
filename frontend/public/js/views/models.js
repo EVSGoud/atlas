@@ -42,9 +42,82 @@ $("prefs-reset").addEventListener("click", () => {
   if (prefs) savePrefs({ ...prefs.defaults }, "Back to the defaults.");
 });
 
+// ---------------------------------------------------------------- storage
+let storage = null;
+const STORAGE_FIELDS = { "storage-limit": "limit_mb", "storage-details": "details_days", "storage-chats": "chats_days",
+                         "storage-audit": "audit_days" };
+
+function size(bytes) {
+  const mb = bytes / 1048576;
+  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`;
+}
+
+function choose(id, value, label) {          // a value set elsewhere still shows
+  const sel = $(id);
+  if (![...sel.options].some((o) => Number(o.value) === value)) {
+    sel.insertAdjacentHTML("beforeend", `<option value="${value}">${esc(label(value))}</option>`);
+  }
+  sel.value = String(value);
+}
+
+function showStorage(v) {
+  storage = v;
+  const u = v.usage, cfg = v.settings;
+  $("storage-folder").textContent = u.folder;
+  const bar = $("storage-bar");
+  bar.className = `bar ${u.state === "ok" ? "" : u.state}`;
+  bar.firstElementChild.style.width = `${Math.min(100, Math.round(u.share * 100))}%`;
+  const says = { ok: "", warn: " · getting close to the limit",
+                 full: " · full: new requests and file indexing are paused" }[u.state];
+  $("storage-used").textContent = `${size(u.used)} of ${size(u.limit)} used (${Math.round(u.share * 100)}%)${says}` +
+    ` · ${size(u.disk_free)} free on the disk`;
+  const f = u.files, inside = u.inside_database;
+  $("storage-parts").textContent = `Database ${size(f.database)} (stored tool results ${size(inside.results)}, ` +
+    `requests ${size(inside.runs)}, audit log ${size(inside.audit)}) · file library ${size(f.library)} · ` +
+    `logs ${size(f.logs)} · other files ${size(f.other)}`;
+  choose("storage-limit", cfg.limit_mb, (x) => size(x * 1048576));
+  choose("storage-details", cfg.details_days, (x) => `${x} days`);
+  choose("storage-chats", cfg.chats_days, (x) => (x ? `${x} days` : "Never (keep them)"));
+  choose("storage-audit", cfg.audit_days, (x) => (x ? `${x} days` : "Forever"));
+}
+
+async function loadStorage() {
+  try { showStorage(await api("/v1/storage")); } catch (e) { $("storage-msg").textContent = e.message; }
+}
+
+async function saveStorage(body, said) {
+  try {
+    showStorage(await api("/v1/storage", { method: "PUT", body }));
+    $("storage-msg").textContent = said;
+  } catch (e) { $("storage-msg").textContent = e.message; }
+}
+
+$("storage-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const body = {};
+  for (const [id, key] of Object.entries(STORAGE_FIELDS)) body[key] = Number($(id).value);
+  saveStorage(body, "Saved. The next clean-up uses these.");
+});
+$("storage-reset").addEventListener("click", () => {
+  if (storage) saveStorage({ ...storage.defaults }, "Back to the defaults.");
+});
+$("storage-clean").addEventListener("click", async () => {
+  $("storage-msg").textContent = "Cleaning up…";
+  try {
+    const v = await api("/v1/storage/clean", { method: "POST" });
+    showStorage(v);
+    const c = v.cleaned;
+    const parts = [c.runs_slimmed && `details of ${c.runs_slimmed} finished requests`,
+                   c.chats_removed && `${c.chats_removed} old chats`, c.audit_removed && `${c.audit_removed} audit entries`,
+                   c.log_bytes_cut && `${size(c.log_bytes_cut)} of logs`].filter(Boolean);
+    $("storage-msg").textContent = parts.length ? `Removed ${parts.join(", ")}.` : "Nothing was due to be removed.";
+  } catch (e) { $("storage-msg").textContent = e.message; }
+});
+
 export async function load() {
   loadProfiles();
   loadPrefs();
+  loadStorage();
   if (!presets.length) {
     try { presets = await api("/v1/models/presets"); } catch (e) { toast(e.message); return; }
     const groups = { hosted: "Hosted APIs", cloud: "Enterprise clouds", gateway: "Gateways", local: "On this computer" };

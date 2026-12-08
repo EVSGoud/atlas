@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 from sqlalchemy import LargeBinary, Text
 from sqlalchemy.engine import Dialect
-from sqlalchemy.types import TypeDecorator, TypeEngine
+from sqlalchemy.types import TypeDecorator
 
 SEALED = "enc1:"
 UNREADABLE = "[can't be read: the encryption key has changed]"
@@ -67,25 +67,16 @@ class SealedJSON(SealedText):
 
 
 class VectorType(TypeDecorator[list[float]]):
-    """pgvector `vector` on Postgres (no fixed dimension, so users can bring any embedding
-    model), float32 bytes on SQLite where similarity is computed in-process."""
+    """An embedding as float32 bytes (no fixed dimension, so users can bring any embedding model); similarity is
+    computed in-process."""
 
     impl = LargeBinary
     cache_ok = True
 
-    def load_dialect_impl(self, dialect: Dialect) -> TypeEngine[Any]:
-        """A pgvector column on Postgres, bytes on SQLite."""
-        if dialect.name == "postgresql":
-            from pgvector.sqlalchemy import Vector
-            return dialect.type_descriptor(Vector())
-        return dialect.type_descriptor(LargeBinary())
-
     def process_bind_param(self, value: Any, dialect: Dialect) -> Any:
-        """A vector on its way into the database: a list on Postgres, packed float32 bytes on SQLite."""
+        """A vector on its way into the database, as packed float32 bytes."""
         if value is None:
             return None
-        if dialect.name == "postgresql":
-            return list(map(float, value))
         return np.asarray(value, dtype=np.float32).tobytes()
 
     def process_result_value(self, value: Any, dialect: Dialect) -> Any:

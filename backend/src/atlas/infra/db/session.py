@@ -1,4 +1,4 @@
-"""Async engine and session factory for SQLite (local) or Postgres (cloud)."""
+"""Async engine and session factory for Atlas's SQLite database."""
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
@@ -11,11 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 class Database:
     def __init__(self, url: str, cipher: Any, *, echo: bool = False) -> None:
-        kwargs: dict[str, Any] = {"echo": echo}
-        if url.startswith("postgresql"):
-            kwargs.update(pool_size=10, max_overflow=20, pool_pre_ping=True)
         self.url = url
-        self.engine: AsyncEngine = create_async_engine(url, **kwargs)
+        self.engine: AsyncEngine = create_async_engine(url, echo=echo)
         self.engine.sync_engine.dialect.atlas_cipher = cipher    # type: ignore[attr-defined]  # see SealedText
         if url.startswith("sqlite"):
             @event.listens_for(self.engine.sync_engine, "connect")
@@ -25,11 +22,6 @@ class Database:
                 cur.execute("PRAGMA journal_mode=WAL")
                 cur.close()
         self.sessionmaker = async_sessionmaker(self.engine, expire_on_commit=False)
-
-    @property
-    def is_postgres(self) -> bool:
-        """Whether this is Postgres (cloud) rather than SQLite (local)."""
-        return self.url.startswith("postgresql")
 
     @asynccontextmanager
     async def session(self) -> AsyncIterator[AsyncSession]:
@@ -49,11 +41,9 @@ class Database:
             await conn.execute(text("SELECT 1"))
 
     async def create_all(self) -> None:
-        """Tests and throwaway setups only; real deployments use Alembic migrations."""
+        """Tests and throwaway setups only; the app itself uses Alembic migrations."""
         from atlas.infra.db.models import Base
         async with self.engine.begin() as conn:
-            if self.is_postgres:
-                await conn.exec_driver_sql("CREATE EXTENSION IF NOT EXISTS vector")
             await conn.run_sync(Base.metadata.create_all)
 
     async def dispose(self) -> None:

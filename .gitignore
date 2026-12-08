@@ -10,5 +10,4 @@ __pycache__/
 *.db-shm
 *.db-wal
 build/
-deploy/cloud.env
 backend/src/atlas/web/

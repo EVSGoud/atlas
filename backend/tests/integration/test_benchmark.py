@@ -16,7 +16,7 @@ CASES = [
 
 
 async def test_benchmark_scores_and_reports_misses(db_url, tmp_path):
-    c = Container(Settings(mode="local", single_user=False, data_dir=tmp_path, database_url=db_url))
+    c = Container(Settings(single_user=False, data_dir=tmp_path, database_url=db_url))
     async with c.db.session() as s:
         await c.catalog.sync_shared(s, aci.load(APPS).cards, HashingEmbedder())
         await s.commit()

@@ -1,7 +1,7 @@
 """In-process "this changed" signals, keyed by name (a run id), for the live update streams.
 
 A waiter wakes as soon as something in this process notifies its key; its timeout also catches changes
-made elsewhere (cloud workers save runs in their own processes), at the cost of a short delay.
+made by another Atlas process on the same database, at the cost of a short delay.
 """
 from __future__ import annotations
 

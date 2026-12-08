@@ -1,7 +1,6 @@
 """Chat and runs. Runs execute in the background: POST /chat returns at once with a run id
 (status queued); follow it with GET /runs/{id}/events (server-sent events) or poll GET /runs/{id}.
-Pass ?wait=true to block until the run pauses or ends (handy locally and in tests; ignored by the
-cloud queue)."""
+Pass ?wait=true to block until the run pauses or ends (handy in scripts and tests)."""
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Request

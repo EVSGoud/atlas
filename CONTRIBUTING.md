@@ -12,7 +12,6 @@ make check                                            # ruff + mypy + the test s
 make serve                                            # the app at http://127.0.0.1:8000/app/
 ```
 
-`make test-services` (after `make services`) also runs the tests against real Postgres, Redis and SMTP.
 The library's model tests are slow and need the `library` extra: `cd backend && pytest -m models`.
 
 ## Layout
@@ -22,7 +21,6 @@ The library's model tests are slow and need the `library` extra: `cd backend && 
 | `backend/src/atlas/` | the Python app: `api/` (HTTP), `services/` (use cases), `domain/` (pure logic), `infra/` (database, LLMs, adapters), `library/` (file search), `plugins/` (built-in tools) |
 | `backend/tests/` | `unit/` and `integration/` tests |
 | `frontend/public/` | the web app: plain HTML, CSS and JavaScript modules, no build step |
-| `deploy/` | the self-hosted server setup (Docker Compose, env template, smoke test) |
 | `docs/` | architecture notes |
 
 `docs/ARCHITECTURE.md` explains how a request becomes a plan and how the plan runs.

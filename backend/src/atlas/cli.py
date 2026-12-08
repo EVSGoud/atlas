@@ -1,9 +1,8 @@
 """`atlas` command line.
 
-    atlas serve [--open]   run the API (local mode applies migrations automatically; --open opens the app)
-    atlas open             open the running local app in the browser
-    atlas migrate          apply database migrations (cloud deployments run this once per release)
-    atlas worker           run a background worker (cloud mode)
+    atlas serve [--open]   run Atlas on this computer (applies migrations first; --open opens the app)
+    atlas open             open the running app in the browser
+    atlas migrate          apply database migrations
     atlas create-admin     create an account from the terminal
     atlas backup [PATH] [--with-keys]   back up the local data folder to a zip (see services/backup.py)
     atlas restore PATH     restore a backup into ATLAS_DATA_DIR (stop Atlas first)
@@ -47,10 +46,9 @@ def serve(host: str, port: int, open_browser: bool = False) -> None:
 
     settings = get_settings()
     setup_logging(settings.log_level, settings.log_json)
-    if settings.mode == "local":
-        if host not in LOOPBACK:
-            raise SystemExit(f"local mode only listens on this computer (not {host}); use cloud mode to serve others")
-        migrate(settings.database_url)
+    if host not in LOOPBACK:
+        raise SystemExit(f"Atlas only listens on this computer (not {host})")
+    migrate(settings.database_url)
     c = Container(settings, plugins=settings.plugins)
     if c.desktop:
         c.desktop.url = f"http://127.0.0.1:{port}/app/" if settings.web_dir else f"http://127.0.0.1:{port}/docs"
@@ -95,7 +93,7 @@ def open_app() -> None:
 
 
 async def _create_admin(email: str, password: str) -> None:
-    """Creates (or promotes) a verified admin. In cloud mode this is how the first admin is made."""
+    """Creates (or promotes) a verified admin, for the several-accounts setup (ATLAS_SINGLE_USER=false)."""
     from atlas.container import Container
     c = Container(get_settings())
     async with c.db.session() as s:
@@ -147,8 +145,6 @@ def backup_or_restore(args: Any) -> None:
 
     from atlas.services import backup
     settings = get_settings()
-    if settings.mode != "local":
-        raise SystemExit("backup and restore are for local mode; back up the cloud database with its own tools")
     phrase = os.environ.pop("ATLAS_BACKUP_PASSPHRASE", "")             # env for scripted use
     try:
         if args.cmd == "backup":
@@ -185,8 +181,7 @@ async def _import_aci(apps_dir: str, only: list[str] | None) -> None:
     from atlas.integrations import aci
 
     settings = get_settings()
-    if settings.mode == "local":
-        migrate(settings.database_url)
+    migrate(settings.database_url)
     report = aci.load(Path(apps_dir), {a.lower() for a in only} if only else None)
     c = Container(settings)
     from atlas.infra.db.repositories import OAuthProviderRepo
@@ -264,9 +259,8 @@ def main(argv: list[str] | None = None) -> None:
     sp.add_argument("--host", default="127.0.0.1")
     sp.add_argument("--port", type=int, default=8000)
     sp.add_argument("--open", action="store_true", help="open the app in the browser once it's running")
-    sub.add_parser("open", help="open the running local app in the browser")
+    sub.add_parser("open", help="open the running app in the browser")
     sub.add_parser("migrate")
-    sub.add_parser("worker")
     ca = sub.add_parser("create-admin")
     ca.add_argument("email")
     bk = sub.add_parser("backup", help="back up the local data folder to a zip")
@@ -315,11 +309,6 @@ def main(argv: list[str] | None = None) -> None:
     elif args.cmd == "migrate":
         migrate()
         print("database is up to date")
-    elif args.cmd == "worker":
-        from arq import run_worker
-
-        from atlas.workers.arq_worker import WorkerSettings
-        run_worker(WorkerSettings)  # type: ignore[arg-type]
     elif args.cmd == "create-admin":
         import os
         password = os.environ.pop("ATLAS_ADMIN_PASSWORD", "") or getpass.getpass("password: ")   # env for scripted setup

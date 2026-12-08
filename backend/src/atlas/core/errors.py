@@ -37,5 +37,9 @@ class RateLimited(AppError):
     status, code = 429, "rate_limited"
 
 
+class StorageFull(AppError):
+    status, code = 507, "storage_full"
+
+
 class UpstreamError(AppError):
     status, code = 502, "upstream_error"

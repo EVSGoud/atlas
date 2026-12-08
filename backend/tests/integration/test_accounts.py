@@ -1,8 +1,7 @@
-"""Accounts as a cloud deployment runs them: email verification, password reset, sessions you can
-see and end, refresh-token theft detection, browser cookies, device tokens, key rotation, limits."""
-import os
+"""Several accounts on one computer (ATLAS_SINGLE_USER=false), with the strictest rules: email verification,
+password reset, sessions you can see and end, refresh-token theft detection, browser cookies, device tokens, key
+rotation, limits. Emails go to the log in the app; here a MemoryMailer keeps them."""
 import re
-import uuid
 
 import httpx
 import pytest
@@ -11,7 +10,7 @@ from atlas.api.app import create_app
 from atlas.api.deps import RateLimiter
 from atlas.container import Container
 from atlas.core.config import Settings
-from atlas.infra.email import Email, MemoryMailer
+from atlas.infra.email import MemoryMailer
 from tests.conftest import DEMO_PLUGIN, PASSWORD
 
 WEB = {"X-Atlas-Client": "web"}
@@ -24,8 +23,8 @@ def mailer():
 
 @pytest.fixture
 async def strict(db_url, tmp_path, mailer):
-    """Cloud account rules on the test database: verification required, no first-user admin."""
-    settings = Settings(mode="local", single_user=False, data_dir=tmp_path, database_url=db_url,
+    """The strictest account rules: verification required, no first-user admin."""
+    settings = Settings(single_user=False, data_dir=tmp_path, database_url=db_url,
                         require_email_verification=True, first_user_admin=False)
     c = Container(settings, plugins=[DEMO_PLUGIN], retry_delay=0.0, mailer=mailer)
     await c.startup()
@@ -71,7 +70,7 @@ async def test_signup_needs_a_confirmed_email_and_does_not_reveal_accounts(stric
     again = await strict.post("/v1/auth/verify-email", json={"token": token})
     assert again.status_code == 400 and again.json()["error"]["code"] == "invalid_link"     # single use
     me = (await strict.get("/v1/auth/me", headers=(await _login(strict, "new@x.io"))["h"])).json()
-    assert me["email_verified"] and me["role"] == "user"                # first sign-up is not admin in cloud
+    assert me["email_verified"] and me["role"] == "user"                # first sign-up is not admin here
 
     # signing up with a taken email looks the same from outside; the owner gets an email instead
     dup = await strict.post("/v1/auth/register", json={"email": "new@x.io", "password": PASSWORD})
@@ -200,7 +199,7 @@ async def test_signing_keys_rotate_without_signing_everyone_out(db_url, tmp_path
     old, new = "o" * 40, "n" * 40
 
     def app(secret: str, previous: list[str]):
-        s = Settings(mode="local", single_user=False, data_dir=tmp_path, database_url=db_url, secret_key=secret,
+        s = Settings(single_user=False, data_dir=tmp_path, database_url=db_url, secret_key=secret,
                      previous_secret_keys=previous)
         return create_app(Container(s), limiter=RateLimiter(6000, 500), run_startup=False)
 
@@ -221,35 +220,3 @@ async def test_sign_in_attempts_are_rate_limited_per_client(container):
         codes = [(await http.post("/v1/auth/login", json={"email": "x@x.io", "password": "whatever-123"})).status_code
                  for _ in range(4)]
     assert codes == [401, 401, 401, 429]
-
-
-# ------------------------------------------------------------------ against the real services
-REDIS_URL = os.getenv("ATLAS_TEST_REDIS_URL", "")
-SMTP_HOST = os.getenv("ATLAS_TEST_SMTP_HOST", "")
-
-
-@pytest.mark.skipif(not REDIS_URL, reason="set ATLAS_TEST_REDIS_URL (docker compose up -d redis)")
-async def test_redis_limits_are_shared_between_api_replicas():
-    from atlas.infra.ratelimit import RedisRateLimiter
-    a, b = (RedisRateLimiter(REDIS_URL, rates={"auth": (1, 3)}) for _ in range(2))
-    key = uuid.uuid4().hex
-    try:
-        await a.check(key, "auth")
-        await b.check(key, "auth")
-        await a.check(key, "auth")
-        with pytest.raises(Exception, match="too many"):
-            await b.check(key, "auth")                       # the other replica sees the same count
-    finally:
-        await a.close()
-        await b.close()
-
-
-@pytest.mark.skipif(not SMTP_HOST, reason="set ATLAS_TEST_SMTP_HOST (docker compose up -d mailpit)")
-async def test_smtp_delivers_to_the_mail_server(tmp_path):
-    from atlas.infra.email import SmtpMailer
-    to = f"{uuid.uuid4().hex[:8]}@example.com"
-    s = Settings(mode="local", single_user=False, data_dir=tmp_path, smtp_host=SMTP_HOST, smtp_port=1025)
-    await SmtpMailer(s).send(Email(to=to, subject="Atlas SMTP check", text="hello"))
-    async with httpx.AsyncClient() as http:
-        found = (await http.get(f"http://{SMTP_HOST}:8025/api/v1/search", params={"query": f"to:{to}"})).json()
-    assert found["messages_count"] == 1 and found["messages"][0]["Subject"] == "Atlas SMTP check"

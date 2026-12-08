@@ -12,22 +12,22 @@ A browser run through the web app.
 |---|---|---|
 | [test_desktop_ui.py](../../backend/tests/e2e/test_desktop_ui.py) | 1 | The desktop app in a real browser: a fresh `atlas serve`, opened with its launch link, then setup, every screen, the library screen, app lock and unlock. Needs `pip install -e ".[e2e]"` and an installed Chrome or Edge (no browser download). Run with: pytest -m e2e |
 
-## tests/integration/ (209 tests)
+## tests/integration/ (211 tests)
 
 The real app over HTTP with a temporary database, a scripted model and fake tool servers (including real MCP servers in-process and over stdio).
 
 | File | Tests | What it covers |
 |---|---|---|
-| [test_abandoned_runs.py](../../backend/tests/integration/test_abandoned_runs.py) | 11 | Runs nobody is working on any more: a worker died, or the user never came back. Real database, real sweep. |
-| [test_accounts.py](../../backend/tests/integration/test_accounts.py) | 12 | Accounts as a cloud deployment runs them: email verification, password reset, sessions you can see and end, refresh-token theft detection, browser cookies, device tokens, key rotation, limits. |
+| [test_abandoned_runs.py](../../backend/tests/integration/test_abandoned_runs.py) | 10 | Runs nobody is working on any more: a worker died, or the user never came back. Real database, real sweep. |
+| [test_accounts.py](../../backend/tests/integration/test_accounts.py) | 10 | Several accounts on one computer (ATLAS_SINGLE_USER=false), with the strictest rules: email verification, password reset, sessions you can see and end, refresh-token theft detection, browser cookies, device tokens, key rotation, limits. Emails go to the log in the app; here a MemoryMailer keeps … |
 | [test_aci_live.py](../../backend/tests/integration/test_aci_live.py) | 3 | Imported ACI tools called for real, through the whole stack: import into the shared catalog -> chat -> plan -> scope expansion -> bind -> HTTP adapter -> the vendor's public API. Only the planner's answers are scripted. Needs internet; run with: pytest -m network |
 | [test_benchmark.py](../../backend/tests/integration/test_benchmark.py) | 1 | The discovery benchmark itself, on the vendored ACI apps with the offline embedder. |
 | [test_chat_lock.py](../../backend/tests/integration/test_chat_lock.py) | 2 | One request at a time per chat: a second message waits until the first is finished or stopped. Other chats are free, and a request waiting on you (a question, an approval, a sign-in) can always be stopped. |
 | [test_conversations.py](../../backend/tests/integration/test_conversations.py) | 16 | Chats are kept, remembered, summarised, audited and encrypted. Real database, real HTTP tool (mocked transport). |
-| [test_desktop.py](../../backend/tests/integration/test_desktop.py) | 6 | Single-user (desktop) mode: no accounts, a one-time launch token opens the app, an optional passphrase locks it, and the local server refuses requests that don't come from this computer's own pages. |
+| [test_desktop.py](../../backend/tests/integration/test_desktop.py) | 5 | Single-user (desktop) mode: no accounts, a one-time launch token opens the app, an optional passphrase locks it, and the local server refuses requests that don't come from this computer's own pages. |
 | [test_elicitation.py](../../backend/tests/integration/test_elicitation.py) | 14 | A tool asking the person something mid-call (MCP elicitation), end to end: a real MCP server whose tools ask, Atlas's API, a scripted plan. The question is held open for an answer; if none comes in time the run pauses with it saved, and the step runs again once it's answered. |
 | [test_flow_view.py](../../backend/tests/integration/test_flow_view.py) | 7 | The run as a graph (GET /v1/runs/{id}/flow), and the two pending fixes it shipped with: a tool's contract names where it sends, and MCP calls are held to the same address and size rules as HTTP tools. |
-| [test_laptop_and_resume.py](../../backend/tests/integration/test_laptop_and_resume.py) | 3 | Laptop tools through the whole stack, and human-in-the-loop resumption after a restart: a run pauses for approval, the process goes away, a fresh one picks the run up from the DB. |
+| [test_laptop_and_resume.py](../../backend/tests/integration/test_laptop_and_resume.py) | 2 | Laptop tools through the whole stack, and human-in-the-loop resumption after a restart: a run pauses for approval, the process goes away, a fresh one picks the run up from the DB. |
 | [test_library.py](../../backend/tests/integration/test_library.py) | 11 | The library end to end with the real models (bge, SigLIP 2, Florence-2, cross-encoder, RapidOCR) on generated files: routing, storage, retrieval, incremental updates, the watcher and the Atlas tool. Slow on CPU (models load once per module); run with: pytest -m models |
 | [test_library_api.py](../../backend/tests/integration/test_library_api.py) | 3 | The Library screen's API and first-run setup, in desktop mode as the app runs them (no models are loaded: folders are added without starting a scan). |
 | [test_llm_onboarding.py](../../backend/tests/integration/test_llm_onboarding.py) | 6 | Bringing a model: presets, local discovery, model lists, quick setup and "sign in with OpenRouter". |
@@ -45,11 +45,12 @@ The real app over HTTP with a temporary database, a scripted model and fake tool
 | [test_scope_expansion.py](../../backend/tests/integration/test_scope_expansion.py) | 6 | Scope expansion: the planner starts from a tiny menu (the two pinned demo tools), so anything else has to be found in the registry. Real API, database, registry search, policy and executor; only the planner's answers are scripted. |
 | [test_sign_in_from_chat.py](../../backend/tests/integration/test_sign_in_from_chat.py) | 10 | Asking for something from a server that hasn't been signed in to yet. A server like Notion's refuses even to list its tools before sign-in, so nothing could plan with it: a request that names it waits for the sign-in instead, and is planned once the server's tools have been read. End to end against … |
 | [test_speed_and_cost.py](../../backend/tests/integration/test_speed_and_cost.py) | 7 | Speed and cost: each person's settings (tools per request, when tool descriptions are written, model tokens per request), and adding a server with a slow or rate-limited model: its tools work at once, and nothing is locked while the model writes. |
+| [test_storage.py](../../backend/tests/integration/test_storage.py) | 7 | Storage: Atlas measures its data folder, cleans up what's past its keep-for date, and pauses new work (and file indexing) when the limit is reached, without removing anything a person made to make room. |
 | [test_streams.py](../../backend/tests/integration/test_streams.py) | 3 | Live updates (server-sent events): a run's stream sends its state and ends once the run settles; a change notified in this process wakes a waiting stream at once. |
 | [test_tenancy_and_tools.py](../../backend/tests/integration/test_tenancy_and_tools.py) | 7 | Per-user separation, semantic discovery, MCP onboarding, bring-your-own models. |
 | [test_tool_contract.py](../../backend/tests/integration/test_tool_contract.py) | 12 | Registering one endpoint directly: the rules, the risk floor, and calling it for real through the whole stack. |
 | [test_vault_oauth.py](../../backend/tests/integration/test_vault_oauth.py) | 6 | The user's vault and signing in during a run, against a real OAuth 2.0 server (authorization code + PKCE, refresh tokens, a protected API) running in-process. Atlas talks to it over HTTP exactly as it would to Google: the browser hops are replayed by the test. |
-| [test_web_ui.py](../../backend/tests/integration/test_web_ui.py) | 4 | The web UI is its own deployment (frontend/); the API serves it at /app/ only when ATLAS_WEB_DIR is set. |
+| [test_web_ui.py](../../backend/tests/integration/test_web_ui.py) | 4 | The API serves the web app (frontend/public, or the copy in the package) at /app/; without one, only the API. |
 
 ## tests/unit/ (360 tests)
 

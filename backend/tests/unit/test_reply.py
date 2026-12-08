@@ -5,6 +5,8 @@
     What I did      every call that was made and how it went, from the record code kept
     provider        a rate limit is waited out as long as the provider says, up to a minute, not 1 and 2 seconds
 """
+from types import SimpleNamespace
+
 import httpx
 import pytest
 
@@ -105,7 +107,8 @@ def sleeps(monkeypatch):  # type: ignore[no-untyped-def]
 
     async def fake(seconds: float) -> None:
         waited.append(round(seconds, 3))
-    monkeypatch.setattr("atlas.infra.llm.providers.asyncio.sleep", fake)
+    # only the provider's own waits: patching asyncio.sleep itself would also catch background tasks other tests left
+    monkeypatch.setattr("atlas.infra.llm.providers.asyncio", SimpleNamespace(sleep=fake))
     return waited
 
 

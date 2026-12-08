@@ -1,4 +1,4 @@
-"""The web UI is its own deployment (frontend/); the API serves it at /app/ only when ATLAS_WEB_DIR is set."""
+"""The API serves the web app (frontend/public, or the copy in the package) at /app/; without one, only the API."""
 from pathlib import Path
 
 import httpx
@@ -10,7 +10,7 @@ WEB = Path(__file__).resolve().parents[3] / "frontend" / "public"
 
 
 async def test_api_alone_serves_no_ui(container):
-    container.settings.web_dir = None                      # as in cloud mode: the web app is its own deployment
+    container.settings.web_dir = None                      # no web app found: the API alone
     app = create_app(container, limiter=RateLimiter(rate_per_min=6000, burst=500), run_startup=False)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as client:
         assert (await client.get("/app/")).status_code == 404
@@ -20,7 +20,7 @@ async def test_api_alone_serves_no_ui(container):
 def test_local_mode_finds_the_web_app(tmp_path):
     from atlas.core.config import Settings
 
-    assert Settings(mode="local", data_dir=tmp_path).web_dir == WEB
+    assert Settings(data_dir=tmp_path).web_dir == WEB
 
 
 async def test_ui_served_from_web_dir(container):
@@ -43,7 +43,7 @@ async def test_ui_served_from_web_dir(container):
 async def test_email_links_point_at_the_web_app(tmp_path):
     from atlas.core.config import Settings
 
-    assert Settings(mode="local", data_dir=tmp_path).web_url == "http://127.0.0.1:8000/app/"
-    s = Settings(mode="local", data_dir=tmp_path, public_base_url="https://app.example.com",
+    assert Settings(data_dir=tmp_path).web_url == "http://127.0.0.1:8000/app/"
+    s = Settings(data_dir=tmp_path, public_base_url="https://app.example.com",
                  web_url="https://app.example.com/")
     assert s.web_url == "https://app.example.com/"

@@ -38,17 +38,15 @@ dependencies = [
   "aiosqlite>=0.20",
   "mcp>=2.3,<3",                                        # 2.3: elicitation, the stdio client and the auth helpers
   "python-multipart>=0.0.9",
-  "keyring>=25",                                        # local mode keeps its keys in the OS keychain
+  "keyring>=25",                                        # Atlas keeps its keys in the OS keychain
 ]
 
 [project.optional-dependencies]
-cloud = ["asyncpg>=0.29", "pgvector>=0.3", "arq>=0.26"]
 # local multimodal library; for a GPU install torch from https://download.pytorch.org/whl/cu124 first
 library = ["torch>=2.3", "transformers>=4.56", "sentence-transformers>=3.0", "pypdfium2>=4.30", "pdfplumber>=0.11",
            "rapidocr-onnxruntime>=1.3", "pillow>=10", "sqlite-vec>=0.1.6", "watchdog>=4",
            "python-docx>=1.1", "python-pptx>=1.0", "openpyxl>=3.1", "wordninja>=2.0"]   # audio/video also need ffmpeg on PATH
-dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff>=0.5", "mypy>=1.10", "asyncpg>=0.29", "pgvector>=0.3", "arq>=0.26",
-       "reportlab>=4.0"]                                    # reportlab: sample PDFs for the library tests
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff>=0.5", "mypy>=1.10", "reportlab>=4.0"]                                    # reportlab: sample PDFs for the library tests
 e2e = ["playwright>=1.45"]                              # browser tests of the web app (uses an installed Chrome/Edge)
 
 [project.scripts]
@@ -66,8 +64,7 @@ where = ["src"]
 pythonpath = ["src", "."]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-markers = ["postgres: needs ATLAS_TEST_PG_URL (Postgres with pgvector)",
-           "models: loads the real library models (slow; run with: pytest -m models)",
+markers = ["models: loads the real library models (slow; run with: pytest -m models)",
            "network: calls real public APIs over the internet (run with: pytest -m network)",
            "e2e: drives the web app in an installed Chrome/Edge (run with: pytest -m e2e)"]
 addopts = "-m 'not models and not network and not e2e'"

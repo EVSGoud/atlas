@@ -30,10 +30,8 @@ class _Tools:
 
 
 def register(container) -> LibraryManager:  # type: ignore[no-untyped-def]
-    """The plugin's entry point: the file library and its tools, in local mode only."""
+    """The plugin's entry point: the file library and its tools."""
     st = container.settings
-    if st.mode != "local":
-        raise RuntimeError("atlas.plugins.library indexes this machine's files; it only loads in local mode")
     manager = LibraryManager(st)
     container.library = manager
     container.on_startup(manager.start)

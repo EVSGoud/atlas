@@ -62,6 +62,7 @@ if TYPE_CHECKING:
     from atlas.services.policies import PolicyService
     from atlas.services.preferences import PreferenceService
     from atlas.services.search.tool_index import ToolIndex
+    from atlas.services.storage import StorageService
 
 log = get_logger("atlas.assistant")
 
@@ -78,13 +79,14 @@ class AssistantDeps(Protocol):
     index: ToolIndex
     policies: PolicyService
     preferences: PreferenceService
+    storage: StorageService
     connections: ConnectionService
     onboarding: OnboardingService
     models: ModelService
     planner: Planner
     executor: Executor
     natives: NativeRegistry
-    local_mcp: LocalServers | None
+    local_mcp: LocalServers
     http_client: httpx.AsyncClient | None
     pinned: list[str]
 
@@ -124,6 +126,7 @@ class AssistantService:
     # ================================================================ commands (API side)
     async def chat(self, principal: Principal, session_id: str, text: str, *, wait: bool = False) -> dict[str, Any]:
         """Take a message: check it, save it as a queued run (or a refused one), and queue the job that plans and runs it."""
+        await self.c.storage.check_room()                  # full: no new work until there's room again
         verdict = check_user_input(text)
         run_id = uuid.uuid4().hex[:16]
         said = verdict.text or text

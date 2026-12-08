@@ -1,8 +1,8 @@
 """HTTP API factory. Every /v1 route except register/login/refresh needs a bearer token,
 and the user id always comes from the token, never from the request.
 
-In local mode the server is reachable from every website open in the browser (they can all send requests
-to 127.0.0.1), so it also refuses requests whose Host isn't this computer (DNS rebinding) and requests from
+The server is reachable from every website open in the browser (they can all send requests to 127.0.0.1),
+so it also refuses requests whose Host isn't this computer (DNS rebinding) and requests from
 other sites' pages (Origin), on top of needing a token."""
 from __future__ import annotations
 
@@ -19,15 +19,27 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from atlas.api.deps import RateLimiter
-from atlas.api.v1 import auth, chat, connections, conversations, library, models, policies, preferences, setup, tools, vault
+from atlas.api.v1 import (
+    auth,
+    chat,
+    connections,
+    conversations,
+    library,
+    models,
+    policies,
+    preferences,
+    setup,
+    storage,
+    tools,
+    vault,
+)
 from atlas.container import Container
 from atlas.core.errors import AppError
 from atlas.core.logging import request_id
 from atlas.infra.queue.jobs import InProcessQueue
-from atlas.infra.ratelimit import RedisRateLimiter
 
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
-# the web app's policy (frontend/nginx sends the same): only its own scripts, styles, fonts and API
+# the web app's policy: only its own scripts, styles, fonts and API
 WEB_CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; "
            "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 for _type, _ext in (("text/javascript", ".js"), ("text/css", ".css"), ("font/woff2", ".woff2")):
@@ -43,24 +55,22 @@ def create_app(c: Container, *, limiter: RateLimiter | None = None, run_startup:
     on the desktop, and the startup and shutdown of the container and the run sweeper."""
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        sweeper = None
+        background: list[asyncio.Task[None]] = []
         if run_startup:
             await c.startup()
-            if isinstance(c.queue, InProcessQueue):      # cloud workers sweep on a schedule instead
-                sweeper = asyncio.create_task(c.assistant.keep_sweeping())
+            if isinstance(c.queue, InProcessQueue):
+                background.append(asyncio.create_task(c.assistant.keep_sweeping()))
+            background.append(asyncio.create_task(c.storage.keep_tidy()))     # clean-up at startup, then hourly
         yield
-        if sweeper:
-            sweeper.cancel()
+        for task in background:
+            task.cancel()
         await c.shutdown()
-        if isinstance(app.state.limiter, RedisRateLimiter):
-            await app.state.limiter.close()
 
     app = FastAPI(title="Atlas", version="0.2.0", lifespan=lifespan)
     app.state.container = c
     if limiter is None:
         rates = {"auth": (c.settings.login_rate_per_min, max(5, int(c.settings.login_rate_per_min)))}
-        limiter = (RedisRateLimiter(c.settings.redis_url, c.settings.chat_rate_per_min, rates=rates)
-                   if c.settings.mode == "cloud" else RateLimiter(c.settings.chat_rate_per_min, rates=rates))
+        limiter = RateLimiter(c.settings.chat_rate_per_min, rates=rates)
     app.state.limiter = limiter
     if c.settings.cors_origins:
         app.add_middleware(CORSMiddleware, allow_origins=c.settings.cors_origins, allow_credentials=True,
@@ -88,17 +98,16 @@ def create_app(c: Container, *, limiter: RateLimiter | None = None, run_startup:
             h.setdefault("strict-transport-security", "max-age=31536000; includeSubDomains")
         return response
 
-    if c.settings.mode == "local":
-        allowed_origins = set(c.settings.cors_origins)
+    allowed_origins = set(c.settings.cors_origins)
 
-        @app.middleware("http")
-        async def _this_computer_only(request: Request, call_next):  # type: ignore[no-untyped-def]
-            if _hostname(request.headers.get("host", "")) not in LOOPBACK:
-                return _refuse(400, "wrong_host", "local Atlas only answers requests addressed to this computer")
-            origin = request.headers.get("origin")
-            if origin is not None and origin not in allowed_origins and _hostname(urlsplit(origin).netloc) not in LOOPBACK:
-                return _refuse(403, "foreign_origin", "requests from other websites are refused")
-            return await call_next(request)
+    @app.middleware("http")
+    async def _this_computer_only(request: Request, call_next):  # type: ignore[no-untyped-def]
+        if _hostname(request.headers.get("host", "")) not in LOOPBACK:
+            return _refuse(400, "wrong_host", "Atlas only answers requests addressed to this computer")
+        origin = request.headers.get("origin")
+        if origin is not None and origin not in allowed_origins and _hostname(urlsplit(origin).netloc) not in LOOPBACK:
+            return _refuse(403, "foreign_origin", "requests from other websites are refused")
+        return await call_next(request)
 
     @app.exception_handler(AppError)
     async def _app_error(_: Request, e: AppError) -> JSONResponse:
@@ -107,27 +116,21 @@ def create_app(c: Container, *, limiter: RateLimiter | None = None, run_startup:
     @app.get("/healthz", tags=["ops"])
     async def healthz() -> dict[str, object]:
         """Liveness: the process is up."""
-        return {"status": "ok", "mode": c.settings.mode, "single_user": bool(c.settings.single_user)}
+        return {"status": "ok", "single_user": bool(c.settings.single_user)}
 
     @app.get("/readyz", tags=["ops"], response_model=None)
     async def readyz() -> dict[str, object] | JSONResponse:
-        """Readiness: the database (and Redis, in cloud mode) answer. Load balancers route on this."""
+        """Readiness: the database answers."""
         checks: dict[str, str] = {}
         try:
             await c.db.ping()
             checks["database"] = "ok"
         except Exception as e:  # noqa: BLE001
             checks["database"] = f"error: {type(e).__name__}"
-        if c.settings.mode == "cloud":
-            try:
-                await app.state.limiter.redis.ping()
-                checks["redis"] = "ok"
-            except Exception as e:  # noqa: BLE001
-                checks["redis"] = f"error: {type(e).__name__}"
         ok = all(v == "ok" for v in checks.values())
         return JSONResponse(status_code=200 if ok else 503, content={"status": "ok" if ok else "unavailable", **checks})
 
-    web = c.settings.web_dir            # the browser UI is its own deployment (frontend/); local mode may serve it too
+    web = c.settings.web_dir            # the browser UI (frontend/public, or the copy inside the package)
     if web and web.is_dir():
         app.mount("/app", StaticFiles(directory=web, html=True), name="web")
 
@@ -135,7 +138,8 @@ def create_app(c: Container, *, limiter: RateLimiter | None = None, run_startup:
         async def home() -> RedirectResponse:
             return RedirectResponse("/app/")
 
-    for module in (auth, setup, models, preferences, connections, vault, tools, policies, chat, conversations, library):
+    for module in (auth, setup, models, preferences, storage, connections, vault, tools, policies, chat, conversations,
+                   library):
         app.include_router(module.router, prefix="/v1")
     return app
 

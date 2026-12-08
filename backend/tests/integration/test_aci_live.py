@@ -22,7 +22,7 @@ APPS = Path(__file__).resolve().parents[1] / "fixtures" / "aci" / "apps"
 
 @pytest.fixture
 async def app(db_url, tmp_path):
-    settings = Settings(mode="local", single_user=False, data_dir=tmp_path, database_url=db_url, tool_budget=1)  # one tool
+    settings = Settings(single_user=False, data_dir=tmp_path, database_url=db_url, tool_budget=1)  # one tool
     c = Container(settings, retry_delay=0.0)
     await c.startup()
     report = aci.load(APPS, {"hackernews", "arxiv", "github"})

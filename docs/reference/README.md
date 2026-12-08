@@ -1,6 +1,6 @@
 # Atlas code reference
 
-Every file, class and method in Atlas, with what it's for: 142 Python modules, 727 methods, 416 functions, 22 web app files. Generated from the code by [`docs/code-map/build.py`](../code-map/build.py), which also checks the hand-written parts against it.
+Every file, class and method in Atlas, with what it's for: 143 Python modules, 735 methods, 415 functions, 22 web app files. Generated from the code by [`docs/code-map/build.py`](../code-map/build.py), which also checks the hand-written parts against it.
 
 For a clickable version, with search, an import map and journeys through the code, open [the code map](../code-map/index.html): see [its README](../code-map/README.md) for how.
 
@@ -11,7 +11,7 @@ Each layer may use the ones below it, never the ones above.
 | Layer | What it's for | Folders |
 |---|---|---|
 | **Web app** | Plain JavaScript screens over the /v1 API, no build step. Served by the backend at /app on the desktop, or on its own. | `frontend/public/js/views`, `frontend/public/js` |
-| **Entry points** | Where requests come in: HTTP routes, the command line and the cloud worker. They read the request, call a service, and shape the answer. | `atlas/api`, `atlas/api/v1`, `atlas/cli.py`, `atlas/workers` |
+| **Entry points** | Where requests come in: HTTP routes and the command line. They read the request, call a service, and shape the answer. | `atlas/api`, `atlas/api/v1`, `atlas/cli.py` |
 | **Use cases** | What Atlas does: chat, planning, running a plan, tools, servers, sign-in, models, settings. Services hold the rules and call down into domain and infra. | `atlas/services`, `atlas/services/run`, `atlas/services/search`, `atlas/integrations`, `atlas/plugins` |
 | **Rules** | Pure logic with no I/O: the shared data models, permission policy, plan checks, guardrails and how a tool's question is read. Easy to test on its own. | `atlas/domain`, `atlas/domain/guardrails` |
 | **Outside world** | Everything that talks to something outside: the database, model providers, embeddings, the job queue, email and the tool adapters (MCP, HTTP, native). Also the local file library. | `atlas/infra/adapters`, `atlas/infra/db`, `atlas/infra/db/repositories`, `atlas/infra/llm`, `atlas/infra/embeddings`, `atlas/infra/queue`, `atlas/library` |
@@ -40,7 +40,7 @@ From the message box to the reply. The request is planned once, then carried out
 2. [`api.v1.chat`](entry-points.md#atlas-api-v1-chat) `chat`: Checks the rate limit and hands the message to the assistant.
 3. [`services.assistant`](services.md#atlas-services-assistant) `chat`: Checks the input (prompt injection, size), saves a run as queued and puts a start job on the queue. Answers at once with the run id.
 4. [`domain.guardrails.input_guard`](domain.md#atlas-domain-guardrails-inputguard) `check_user_input`: Refuses instruction overrides; strips hidden and control characters.
-5. [`infra.queue.jobs`](infra.md#atlas-infra-queue-jobs) `enqueue`: On the desktop the job runs as a task in the same process; in the cloud it goes through Redis to a worker.
+5. [`infra.queue.jobs`](infra.md#atlas-infra-queue-jobs) `enqueue`: The job runs as a task in the same process.
 6. [`services.assistant`](services.md#atlas-services-assistant) `_start`: Builds this person's context: their tools, rules, connections, servers, models and speed settings, and what the chat remembers.
 7. [`services.preferences`](services.md#atlas-services-preferences) `get`: How many tools the planner sees, and the model budget for this request.
 8. [`services.conversation`](services.md#atlas-services-conversation) `recall`: The last few turns word for word, older ones folded into a summary, all marked as untrusted.
@@ -117,7 +117,7 @@ What happens when you run atlas serve.
 3. [`container`](core.md#atlas-container) `Container`: Builds every service once and wires them together; loads plugins (laptop, library).
 4. [`api.app`](entry-points.md#atlas-api-app) `create_app`: Builds the FastAPI app, its routes, security headers and the web app at /app.
 5. [`container`](core.md#atlas-container) `startup`: Encrypts any old plain rows, syncs built-in tools into the catalog, sets up the desktop owner.
-6. [`services.assistant`](services.md#atlas-services-assistant) `keep_sweeping`: Every minute: picks up runs whose worker died, and expires pauses nobody answered.
+6. [`services.assistant`](services.md#atlas-services-assistant) `keep_sweeping`: Every minute: picks up runs whose job died, and expires pauses nobody answered.
 
 ## Rules the code keeps
 

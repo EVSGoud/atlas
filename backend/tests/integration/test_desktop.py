@@ -19,7 +19,7 @@ PASSPHRASE = "correct horse battery"
 
 @pytest.fixture
 async def desk(db_url, tmp_path):
-    c = Container(Settings(mode="local", data_dir=tmp_path, database_url=db_url))
+    c = Container(Settings(data_dir=tmp_path, database_url=db_url))
     c.desktop.url = "http://127.0.0.1:8000/app/"
     c.desktop.new_launch_token()
     await c.startup()
@@ -83,7 +83,7 @@ async def test_app_lock(desk):
 
 async def test_existing_local_accounts_keep_their_data(db_url, tmp_path):
     """A local database from before desktop mode: its first admin becomes the owner."""
-    c = Container(Settings(mode="local", data_dir=tmp_path, database_url=db_url))
+    c = Container(Settings(data_dir=tmp_path, database_url=db_url))
     async with c.db.session() as s:
         users = UserRepo(s)
         await users.create(email="second@x.io", password_hash="h", role="user", scopes=[], created_at=2.0)
@@ -103,12 +103,6 @@ async def test_existing_local_accounts_keep_their_data(db_url, tmp_path):
 async def test_only_this_computers_pages_get_in(desk, headers, status):
     _, http = desk
     assert (await http.get("/healthz", headers=headers)).status_code == status
-
-
-def test_single_user_is_local_only(tmp_path):
-    with pytest.raises(ValueError, match="local mode"):
-        Settings(mode="cloud", single_user=True, database_url="postgresql+asyncpg://x/y", secret_key="k" * 32,
-                 encryption_key="e", require_email_verification=False)
 
 
 def test_serve_refuses_to_listen_on_the_network():

@@ -98,7 +98,7 @@ def local_llm():
 
 @pytest.fixture
 async def world(db_url, tmp_path):
-    c = Container(Settings(mode="local", single_user=False, data_dir=tmp_path, database_url=db_url, public_base_url="http://127.0.0.1"))
+    c = Container(Settings(single_user=False, data_dir=tmp_path, database_url=db_url, public_base_url="http://127.0.0.1"))
     await c.startup()
     app = create_app(c, limiter=RateLimiter(rate_per_min=6000, burst=500), run_startup=False)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as http:
@@ -160,11 +160,10 @@ async def test_setup_probe_switches_models_without_tool_calling_to_json(world, l
     assert (await http.get("/v1/models", headers=me["headers"])).json()[0]["structured_mode"] == "json"   # saved
 
 
-async def test_cloud_mode_refuses_private_hosts(db_url, tmp_path):
-    c = Container(Settings(mode="cloud", database_url=db_url, secret_key="k" * 32, encryption_key=_fernet(),
-                           require_email_verification=False))
+async def test_strict_setting_refuses_private_hosts(db_url, tmp_path):
+    c = Container(Settings(single_user=False, data_dir=tmp_path, database_url=db_url, allow_private_endpoints=False))
     app = create_app(c, limiter=RateLimiter(rate_per_min=6000, burst=500), run_startup=False)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as http:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as http:
         me = await signup(http, "c@x.io")
         r = await http.post("/v1/models/available", json={"preset": "litellm", "params": {"url": "http://127.0.0.1:9/v1"}},
                             headers=me["headers"])

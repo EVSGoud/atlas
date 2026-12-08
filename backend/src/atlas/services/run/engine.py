@@ -42,7 +42,7 @@ class Executor(Steps, Calls, Questions, Approvals, Checkpoints, Judgment, Finish
                  elicit_wait_s: float = ELICIT_WAIT_S) -> None:
         self.budget = budget or Budget()
         # how long a tool's question is held open for the person's answer, before the run pauses with it saved.
-        # 0: always pause (a run working in another process than the one answers reach, e.g. cloud workers)
+        # 0: always pause
         self.elicit_wait_s = elicit_wait_s
         self.live = LiveQuestions()
         self.quick_reply = quick_reply            # no model call for the reply of a run that only did what was asked

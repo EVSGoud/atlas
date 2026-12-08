@@ -26,8 +26,10 @@ The things most worth testing:
   Atlas's own data, and destructive actions must need the user's approval.
 - **Tool and model output.** Prompt injection through tool descriptions, file contents, web pages or emails
   that leads to actions the user didn't approve.
-- **The server (cloud mode).** Tenant isolation, authentication and sessions, and SSRF through
-  user-supplied URLs (MCP servers, OpenAPI specs, model endpoints).
+- **Accounts on a shared computer** (`ATLAS_SINGLE_USER=false`). One person reaching another's chats, runs,
+  keys or connections; authentication and sessions.
+- **User-supplied URLs.** MCP servers, OpenAPI specs and model endpoints used to reach something the user
+  didn't choose.
 - **Stored secrets.** API keys and OAuth tokens are encrypted at rest; any way to read them back in plain
   text is in scope.
 

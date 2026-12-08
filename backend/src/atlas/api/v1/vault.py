@@ -127,7 +127,7 @@ def _where_page(c: Container, provider: Any, go: str) -> HTMLResponse:
         f"<p style='color:#b3412e'><b>This is a different site from the server</b> ({html.escape(host_of(server))}). "
         f"Only continue if you expected that.</p>")
     here = ("<p style='color:#5a6577'>Finish signing in in this browser on this computer: the sign-in comes back to "
-            "Atlas here.</p>") if c.settings.mode == "local" else ""
+            "Atlas here.</p>")
     return _page(f"Sign in to {provider.display_name}", (
         f"<p>Atlas will send you to <b>{html.escape(at)}</b> to sign in. Check the address bar there before you "
         f"type a password.</p>{warn}{here}"

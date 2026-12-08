@@ -163,7 +163,7 @@ class ServerService:
         url = await self.oauth.begin(s, p.user_id, ref)
         return {"id": row.id, "how": "oauth", "sign_in_url": url, "signs_in_at": host_of(known.authorize_url),
                 "server_at": host_of(row.url), "same_site": same_site(known.authorize_url, row.url),
-                "finish_here": self.settings.mode == "local"}     # the service sends the browser back to this computer
+                "finish_here": True}       # the service sends the browser back to this computer
 
     async def set_sign_in_app(self, s: AsyncSession, user_id: str, server_id: str, client_id: str,
                               client_secret: str) -> dict[str, Any]:

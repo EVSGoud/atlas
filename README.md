@@ -57,8 +57,7 @@ exact request and asks. Text can carry instructions you never wrote.
 
 ```
 backend/     the Python app: API, planner and executor, tools, the file library (src/atlas), tests, examples
-frontend/    the web app: plain HTML, CSS and JavaScript modules (no build step), plus its nginx image
-deploy/      self-hosting the multi-user server: env template, secret generator, smoke test, model-server overlay
+frontend/    the web app: plain HTML, CSS and JavaScript modules (no build step), served by the app itself
 docs/        architecture, roadmap, the code reference and the clickable code map (make docs rebuilds them)
 ```
 
@@ -68,53 +67,29 @@ docs/        architecture, roadmap, the code reference and the clickable code ma
 | `make check` | ruff + mypy + tests |
 | `make demo` | an offline, narrated walkthrough (scripted model, mock apps) |
 | `make dist` | a wheel with the web app inside |
-| `make up` | the self-hosted multi-user server in Docker (below) |
 
 Python commands run from `backend/`. Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) and,
 for vulnerabilities, [SECURITY.md](SECURITY.md).
 
-## Two ways to run it
+## Runs only on your computer
 
-| | Desktop app (default) | Self-hosted server |
-|---|---|---|
-| For | one person, on their own computer | a team or family, on a server you run |
-| Sign-in | none (opened by the app; optional passphrase) | accounts with email confirmation, sessions, password reset |
-| Data | SQLite in `~/.atlas` | Postgres + pgvector, Redis workers |
-| Laptop tools and file library | yes | no (the server can't see anyone's computer) |
-| Start it | `atlas serve --open` | `docker compose up` (below) |
+Atlas is a local app. There is no Atlas server or cloud account: the database (SQLite in `~/.atlas`), the keys
+(in your OS keychain), the file library and every background job live on your computer, and the app only answers
+requests from this computer. What can leave it is what you choose: a hosted model if you pick one (with Ollama
+or LM Studio nothing does), and the apps and MCP servers you connect, when one of their tools runs.
 
-`ATLAS_MODE=local` (default) or `cloud` picks one. Local mode can also have accounts: set `ATLAS_SINGLE_USER=false`.
+It's one person's app by default (no sign-in; an optional passphrase locks it). Several people sharing one
+computer can have their own accounts with `ATLAS_SINGLE_USER=false`; account emails (confirmation, password reset)
+aren't sent anywhere, they're written to Atlas's log.
 
-## Self-hosting the multi-user server
+**Storage stays bounded.** Settings → Storage shows how much room Atlas takes and sets a limit (2 GB by default). A
+clean-up runs at startup and every hour: finished requests keep their chat but drop their undo and step details
+after 30 days, the audit log is kept a year, and logs are cut back. Old chats are removed only if you ask. When the
+limit is reached (or the disk is nearly full), new requests and file indexing pause until there's room; nothing
+you made is removed to make room.
 
-`docker-compose.yml` runs the same services production uses, on localhost:
-
-| Service | Locally | In production |
-|---|---|---|
-| Database | `pgvector/pgvector:pg16` | managed Postgres 16 with pgvector (RDS, Cloud SQL, Neon, Supabase) |
-| Queue + shared rate limits | `redis:7` | managed Redis (ElastiCache, Memorystore, Upstash) |
-| Email | Mailpit (inbox at http://localhost:8025) | any SMTP provider (SES, Postmark, SendGrid) |
-| Release step | `migrate` container (`atlas migrate`) | the same, once per deploy |
-| Web app | `web`: nginx serving `frontend/` (http://localhost:3000) | the same image on any container host, or the files on a CDN with `/v1` rewritten to the API |
-| App | `api` (direct at http://localhost:8080/docs) and `worker` | the same image; scale each independently |
-| Default model (optional) | Ollama on your GPU (`deploy/compose.llm.yml`) | vLLM / TGI on GPU servers, or a hosted API under your key |
-
-```bash
-python deploy/make_env.py                  # deploy/cloud.env with fresh secrets (git-ignored)
-docker compose up -d --build --wait         # or `make up-llm` to add the self-hosted model
-docker compose run --rm -e ATLAS_ADMIN_PASSWORD='…' api atlas create-admin you@example.com
-python deploy/smoke.py                     # web app + proxy, sign-up email, verify, cookie sign-in, a run, reset, sign-out
-```
-
-For production, point `ATLAS_DATABASE_URL`, `ATLAS_REDIS_URL` and the `ATLAS_SMTP_*` settings at the managed services, set `ATLAS_PUBLIC_BASE_URL` and `ATLAS_WEB_URL` to the web app's `https://` address (that turns on Secure cookies and HSTS), and set `ATLAS_FORWARDED_ALLOW_IPS` to your load balancer. `/healthz` is liveness and `/readyz` checks the database and Redis. To run Atlas from the venv against these services, start only `postgres redis mailpit`; `make test-services` runs the test suite against them.
-
-### Which model runs in the cloud
-
-The server calls models over HTTPS, so every model it uses has to be reachable from the server:
-
-1. **The user's own key** (Anthropic, OpenAI, OpenRouter, Groq…): set up per user in the web app and stored encrypted. This is the default path.
-2. **A platform default** (`ATLAS_DEFAULT_LLM_*`) for users without a key. It can be a hosted API billed to you, or an open model on GPU servers you run (vLLM, TGI or Ollama; all speak the OpenAI API). Operator-set URLs may be private addresses.
-3. **A model on the user's own computer** (Ollama, LM Studio) can't be reached from the cloud. In cloud mode, user-supplied URLs pointing at localhost or private networks are refused so nobody can make the server probe its own network. Using a laptop model needs the desktop companion, which isn't built yet: the laptop would call its own model and the cloud would keep the account and runs.
+The multi-user server version (Postgres, Redis workers, email, Docker Compose) was removed to keep Atlas local-only.
+It's kept in git under the tag `archive/cloud-mode`.
 
 ## API (v1)
 
@@ -141,8 +116,7 @@ Layers, top to bottom. Each may use the ones below it, never the ones above.
 ```
 backend/src/atlas/
   api/            HTTP: FastAPI app, deps, live streams; v1/ has one thin router per area
-  cli.py          atlas serve [--open] | open | migrate | worker | create-admin | library | catalog | backup
-  workers/        arq worker (cloud mode)
+  cli.py          atlas serve [--open] | open | migrate | create-admin | library | catalog | backup
   container.py    composition root: builds every service once and wires them
   services/       use cases: assistant (a chat end to end), planner, catalog, onboarding, servers (MCP servers,
                   registry, sign-in), mcp_auth, oauth, connections, models, policies, chats, auth, desktop, setup
@@ -160,7 +134,7 @@ backend/src/atlas/
   core/           settings, errors, logging, secret redaction, encryption and URL checks
 backend/examples/flight_delay/   demo plugin (mock apps, scripted LLM) + narrated run
 backend/evals/                    planning and whole-run evals against real models
-backend/tests/unit · tests/integration   (integration runs on SQLite, and on Postgres when ATLAS_TEST_PG_URL is set)
+backend/tests/unit · tests/integration   (every test gets its own freshly migrated SQLite database)
 ```
 
 Routes only read the request and call one service. Repositories for someone's data are built with their user id

@@ -5,16 +5,15 @@ capability phrase, its parameters). Every view has a BM25 entry and an embedding
 user's embedding space. A query is matched against views; scores collapse to the tool by
 best view; BM25 and vector rankings are fused with reciprocal rank fusion.
 
-Vectors: pgvector cosine distance inside Postgres (cloud) or numpy in-process (SQLite).
+Vectors: cosine similarity with numpy, in this process, over the vectors stored in SQLite.
 """
 from __future__ import annotations
 
-import json
 from collections import defaultdict
 from typing import Any
 
 import numpy as np
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from atlas.domain.models import ToolCard, ToolSet
@@ -50,8 +49,7 @@ def rrf(*rankings: list[str], k: int = 60) -> dict[str, float]:
 
 
 class ToolIndex:
-    def __init__(self, is_postgres: bool) -> None:
-        self.is_postgres = is_postgres
+    def __init__(self) -> None:
         self._bm25: dict[tuple[str, int], tuple[BM25Index, dict[str, str]]] = {}   # (user, version)
         self._vectors: dict[tuple[str, int], tuple[list[str], np.ndarray]] = {}   # (space, version)
 
@@ -117,14 +115,6 @@ class ToolIndex:
     async def _vector_rank(self, s: AsyncSession, tool_ids: list[str], query: str, embedder: Embedder,
                            version: int) -> list[str]:
         q = (await embedder.embed([query], "query"))[0]
-        if self.is_postgres:
-            rows = (await s.execute(text(
-                "SELECT v.tool_id, MIN(e.vector <=> CAST(:q AS vector)) AS dist "
-                "FROM tool_view_embeddings e JOIN tool_views v ON v.id = e.view_id "
-                "WHERE e.space = :space AND v.tool_id = ANY(:ids) "
-                "GROUP BY v.tool_id ORDER BY dist LIMIT 60"),
-                {"q": json.dumps(q), "space": embedder.space, "ids": tool_ids})).all()
-            return [r[0] for r in rows]
         ids, mat = await self._space_matrix(s, embedder.space, version)
         if not ids:
             return []

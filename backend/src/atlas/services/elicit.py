@@ -13,8 +13,8 @@ __all__ = ["MAX_FIELDS", "MAX_PER_STEP", "SENSITIVE", "LiveQuestions", "answer_f
 
 class LiveQuestions:
     """Questions a running step is waiting on right now, by run: an answer sent while the call is still open goes
-    straight to it, without the run having to pause and start the step again. In-process only: a run working in
-    another process (cloud workers) pauses instead (Executor.elicit_wait_s = 0)."""
+    straight to it, without the run having to pause and start the step again. With Executor.elicit_wait_s = 0 the
+    run always pauses instead."""
 
     def __init__(self) -> None:
         self._open: dict[str, tuple[str, dict[str, Any], asyncio.Future[dict[str, Any]]]] = {}

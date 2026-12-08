@@ -25,7 +25,7 @@ def laptop_settings(db_url, tmp_path):
     home.mkdir()
     (home / "report.txt").write_text("Q3 numbers")
     (home / "old.txt").write_text("stale")
-    return Settings(mode="local", single_user=False, data_dir=tmp_path / "data", database_url=db_url, laptop_root=home)
+    return Settings(single_user=False, data_dir=tmp_path / "data", database_url=db_url, laptop_root=home)
 
 
 async def boot(settings):
@@ -74,10 +74,3 @@ async def test_approve_after_restart_then_undo_restores_the_deleted_file(laptop_
     await http.aclose()
     await c.shutdown()
 
-
-def test_laptop_plugin_refuses_cloud_mode(db_url):
-    s = Settings(mode="cloud", database_url=db_url, secret_key="k" * 32, encryption_key="e",
-                 require_email_verification=False)
-    with pytest.raises(RuntimeError, match="local mode"):
-        from atlas.plugins.laptop import register
-        register(type("C", (), {"settings": s})())

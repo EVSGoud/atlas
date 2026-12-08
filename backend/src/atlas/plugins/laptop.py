@@ -223,10 +223,8 @@ def _entry(p: Path) -> dict[str, Any]:
 
 
 def register(container) -> Sandbox:  # type: ignore[no-untyped-def]
-    """The plugin's entry point: the laptop tools, in local mode only, kept inside the root folder."""
+    """The plugin's entry point: the laptop tools, kept inside the root folder."""
     st = container.settings
-    if st.mode != "local":
-        raise RuntimeError("atlas.plugins.laptop controls the machine Atlas runs on; it only loads in local mode")
     box = Sandbox(st.laptop_root or Path.home(), st.data_dir)
     register_tools(container.natives, box)
     return box

@@ -1,5 +1,4 @@
-"""Background job queue. Local mode runs jobs as asyncio tasks in the API process; cloud
-mode sends them to arq workers through Redis. Jobs for the same run never overlap."""
+"""Background job queue: jobs run as asyncio tasks in Atlas's own process. Jobs for the same run never overlap."""
 from __future__ import annotations
 
 import asyncio
@@ -45,18 +44,3 @@ class InProcessQueue:
         while self._tasks:
             await asyncio.gather(*list(self._tasks), return_exceptions=True)
 
-
-class ArqQueue:
-    """Cloud mode. `wait=True` is ignored: callers poll the run instead."""
-
-    def __init__(self, redis_url: str) -> None:
-        self.redis_url = redis_url
-        self._pool: Any = None
-
-    async def enqueue(self, job: dict[str, Any], *, wait: bool = False) -> None:
-        """Send a job to the workers through Redis."""
-        from arq import create_pool
-        from arq.connections import RedisSettings
-        if self._pool is None:
-            self._pool = await create_pool(RedisSettings.from_dsn(self.redis_url))
-        await self._pool.enqueue_job("process_job", job, _job_id=job.get("job_id"))

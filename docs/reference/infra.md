@@ -11,8 +11,8 @@ Adapters to the outside world. Each folder hides one kind of outside system behi
 | File | What it's for |
 |---|---|
 | [__init__.py](#atlas-infra) | – |
-| [email.py](#atlas-infra-email) | Outgoing email. SMTP works with every provider (SES, Postmark, SendGrid, Mailgun) and with Mailpit locally. Without an SMTP host (local mode), messages are written to the log instead. |
-| [ratelimit.py](#atlas-infra-ratelimit) | Token-bucket rate limits per (key, bucket). Local mode keeps buckets in memory; cloud mode keeps them in Redis so every API replica shares one count. Buckets can have their own rate (sign-in is much stricter than chat). |
+| [email.py](#atlas-infra-email) | Account emails (verification, password reset) for the optional several-accounts setup. Nothing is ever sent off this computer: each message is written to Atlas's log, where the person running Atlas finds the link. |
+| [ratelimit.py](#atlas-infra-ratelimit) | Token-bucket rate limits per (key, bucket), kept in memory. Buckets can have their own rate (sign-in is much stricter than chat). |
 | [system.py](#atlas-infra-system) | Facts about the computer Atlas runs on (local mode): battery and power. |
 
 <a id="atlas-infra"></a>
@@ -25,10 +25,10 @@ Adapters to the outside world. Each folder hides one kind of outside system behi
 
 ### infra.email
 
-[`backend/src/atlas/infra/email.py`](../../backend/src/atlas/infra/email.py) · 80 lines
+[`backend/src/atlas/infra/email.py`](../../backend/src/atlas/infra/email.py) · 48 lines
 
-> Outgoing email. SMTP works with every provider (SES, Postmark, SendGrid, Mailgun) and with Mailpit
-> locally. Without an SMTP host (local mode), messages are written to the log instead.
+> Account emails (verification, password reset) for the optional several-accounts setup. Nothing is ever
+> sent off this computer: each message is written to Atlas's log, where the person running Atlas finds the link.
 
 #### class `Email`
 
@@ -36,30 +36,15 @@ Adapters to the outside world. Each folder hides one kind of outside system behi
 
 | Name | Arguments | What it does |
 |---|---|---|
-| [`send`](../../backend/src/atlas/infra/email.py#L27) (async) | `(msg) → None` | Send an email. |
-
-#### class `SmtpMailer`
-
-| Name | Arguments | What it does |
-|---|---|---|
-| [`__init__`](../../backend/src/atlas/infra/email.py#L32) | `(settings) → None` | – |
-| [`send`](../../backend/src/atlas/infra/email.py#L53) (async) | `(msg) → None` | Send an email over SMTP (in a thread, so it doesn't block). |
-
-<details><summary>1 internal method</summary>
-
-| Name | Arguments | What it does |
-|---|---|---|
-| [`_send`](../../backend/src/atlas/infra/email.py#L35) | `(msg) → None` | – |
-
-</details>
+| [`send`](../../backend/src/atlas/infra/email.py#L22) (async) | `(msg) → None` | Send an email. |
 
 #### class `LogMailer`
 
-Local mode without SMTP: the link shows up in the server log.
+The link shows up in Atlas's log on this computer.
 
 | Name | Arguments | What it does |
 |---|---|---|
-| [`send`](../../backend/src/atlas/infra/email.py#L61) (async) | `(msg) → None` | Write the email to the log instead of sending it (local mode without SMTP). |
+| [`send`](../../backend/src/atlas/infra/email.py#L29) (async) | `(msg) → None` | Write the email to the log instead of sending it. |
 
 #### class `MemoryMailer`
 
@@ -67,16 +52,16 @@ Tests: keeps what was sent.
 
 | Name | Arguments | What it does |
 |---|---|---|
-| [`__init__`](../../backend/src/atlas/infra/email.py#L69) | `() → None` | – |
-| [`send`](../../backend/src/atlas/infra/email.py#L72) (async) | `(msg) → None` | Keep the email in memory (tests read it from `sent`). |
+| [`__init__`](../../backend/src/atlas/infra/email.py#L37) | `() → None` | – |
+| [`send`](../../backend/src/atlas/infra/email.py#L40) (async) | `(msg) → None` | Keep the email in memory (tests read it from `sent`). |
 
 #### Functions
 
 | Name | Arguments | What it does |
 |---|---|---|
-| [`make_mailer`](../../backend/src/atlas/infra/email.py#L77) | `(settings) → Mailer` | An SMTP mailer when an SMTP host is set, otherwise one that writes emails to the log. |
+| [`make_mailer`](../../backend/src/atlas/infra/email.py#L45) | `() → Mailer` | The mailer Atlas uses: one that writes emails to the log. |
 
-Uses: [core.config](core.md#atlas-core-config), [core.logging](core.md#atlas-core-logging)
+Uses: [core.logging](core.md#atlas-core-logging)
 
 Used by: [container](core.md#atlas-container), [services.auth](services.md#atlas-services-auth)
 
@@ -84,42 +69,29 @@ Used by: [container](core.md#atlas-container), [services.auth](services.md#atlas
 
 ### infra.ratelimit
 
-[`backend/src/atlas/infra/ratelimit.py`](../../backend/src/atlas/infra/ratelimit.py) · 78 lines
+[`backend/src/atlas/infra/ratelimit.py`](../../backend/src/atlas/infra/ratelimit.py) · 34 lines
 
-> Token-bucket rate limits per (key, bucket). Local mode keeps buckets in memory; cloud mode keeps
-> them in Redis so every API replica shares one count. Buckets can have their own rate (sign-in is
-> much stricter than chat).
+> Token-bucket rate limits per (key, bucket), kept in memory. Buckets can have their own rate (sign-in is much
+> stricter than chat).
 
 #### class `RateLimiter`
 
 | Name | Arguments | What it does |
 |---|---|---|
-| [`__init__`](../../backend/src/atlas/infra/ratelimit.py#L18) | `(rate_per_min, burst, rates) → None` | – |
-| [`check`](../../backend/src/atlas/infra/ratelimit.py#L27) (async) | `(key, bucket) → None` | Use one request from the key's bucket; RateLimited if it's empty. |
+| [`__init__`](../../backend/src/atlas/infra/ratelimit.py#L15) | `(rate_per_min, burst, rates) → None` | – |
+| [`check`](../../backend/src/atlas/infra/ratelimit.py#L24) (async) | `(key, bucket) → None` | Use one request from the key's bucket; RateLimited if it's empty. |
 
 <details><summary>1 internal method</summary>
 
 | Name | Arguments | What it does |
 |---|---|---|
-| [`_rate`](../../backend/src/atlas/infra/ratelimit.py#L23) | `(bucket) → tuple[float, int]` | – |
+| [`_rate`](../../backend/src/atlas/infra/ratelimit.py#L20) | `(bucket) → tuple[float, int]` | – |
 
 </details>
 
-#### class `RedisRateLimiter(RateLimiter)`
-
-If Redis is unreachable the request is let through (and logged): an outage of the limiter must not take sign-in down. Account lockout still applies, since it lives in the database.
-
-| Name | Arguments | What it does |
-|---|---|---|
-| [`__init__`](../../backend/src/atlas/infra/ratelimit.py#L58) | `(redis_url, rate_per_min, burst, rates) → None` | – |
-| [`check`](../../backend/src/atlas/infra/ratelimit.py#L64) (async) | `(key, bucket) → None` | Use one request from the key's bucket in Redis, shared by every API replica; RateLimited if it's empty. |
-| [`close`](../../backend/src/atlas/infra/ratelimit.py#L75) (async) | `() → None` | Close the Redis connection. |
-
-Constants: `_BUCKET`
-
 Uses: [core.errors](core.md#atlas-core-errors), [core.logging](core.md#atlas-core-logging)
 
-Used by: [api.app](entry-points.md#atlas-api-app), [api.deps](entry-points.md#atlas-api-deps)
+Used by: [api.deps](entry-points.md#atlas-api-deps)
 
 <a id="atlas-infra-system"></a>
 
@@ -487,13 +459,13 @@ Used by: [container](core.md#atlas-container), [plugins.laptop](integrations-and
 
 ## atlas/infra/db/
 
-The database: tables (models.py), sessions, column types that work on SQLite and Postgres, and Alembic migrations.
+The database: tables (models.py), sessions, column types (encrypted text and JSON, vectors) for SQLite, and Alembic migrations.
 
 | File | What it's for |
 |---|---|
 | [__init__.py](#atlas-infra-db) | – |
 | [models.py](#atlas-infra-db-models) | ORM tables. Every user-owned row carries user_id; repositories always filter on it. |
-| [session.py](#atlas-infra-db-session) | Async engine and session factory for SQLite (local) or Postgres (cloud). |
+| [session.py](#atlas-infra-db-session) | Async engine and session factory for Atlas's SQLite database. |
 | [types.py](#atlas-infra-db-types) | Column types that work on both SQLite (local) and Postgres (cloud). |
 
 <a id="atlas-infra-db"></a>
@@ -502,7 +474,7 @@ The database: tables (models.py), sessions, column types that work on SQLite and
 
 [`backend/src/atlas/infra/db/__init__.py`](../../backend/src/atlas/infra/db/__init__.py) · 1 lines
 
-Used by: [infra.db.repositories.accounts](infra.md#atlas-infra-db-repositories-accounts), [infra.db.repositories.connections](infra.md#atlas-infra-db-repositories-connections), [infra.db.repositories.llm_profiles](infra.md#atlas-infra-db-repositories-llmprofiles), [infra.db.repositories.meta](infra.md#atlas-infra-db-repositories-meta), [infra.db.repositories.policies](infra.md#atlas-infra-db-repositories-policies), [infra.db.repositories.runs](infra.md#atlas-infra-db-repositories-runs), [infra.db.repositories.tools](infra.md#atlas-infra-db-repositories-tools), [services.auth](services.md#atlas-services-auth), [services.conversation](services.md#atlas-services-conversation), [services.desktop](services.md#atlas-services-desktop), [services.onboarding](services.md#atlas-services-onboarding), [services.search.tool_index](services.md#atlas-services-search-toolindex)
+Used by: [infra.db.repositories.accounts](infra.md#atlas-infra-db-repositories-accounts), [infra.db.repositories.connections](infra.md#atlas-infra-db-repositories-connections), [infra.db.repositories.housekeeping](infra.md#atlas-infra-db-repositories-housekeeping), [infra.db.repositories.llm_profiles](infra.md#atlas-infra-db-repositories-llmprofiles), [infra.db.repositories.meta](infra.md#atlas-infra-db-repositories-meta), [infra.db.repositories.policies](infra.md#atlas-infra-db-repositories-policies), [infra.db.repositories.runs](infra.md#atlas-infra-db-repositories-runs), [infra.db.repositories.tools](infra.md#atlas-infra-db-repositories-tools), [services.auth](services.md#atlas-services-auth), [services.conversation](services.md#atlas-services-conversation), [services.desktop](services.md#atlas-services-desktop), [services.onboarding](services.md#atlas-services-onboarding), [services.search.tool_index](services.md#atlas-services-search-toolindex)
 
 <a id="atlas-infra-db-models"></a>
 
@@ -593,30 +565,29 @@ Used by: [infra.db.migrations.env](infra.md#atlas-infra-db-migrations-env), [inf
 
 ### infra.db.session
 
-[`backend/src/atlas/infra/db/session.py`](../../backend/src/atlas/infra/db/session.py) · 62 lines
+[`backend/src/atlas/infra/db/session.py`](../../backend/src/atlas/infra/db/session.py) · 52 lines
 
-> Async engine and session factory for SQLite (local) or Postgres (cloud).
+> Async engine and session factory for Atlas's SQLite database.
 
 #### class `Database`
 
 | Name | Arguments | What it does |
 |---|---|---|
 | [`__init__`](../../backend/src/atlas/infra/db/session.py#L13) | `(url, cipher, *, echo) → None` | – |
-| [`is_postgres`](../../backend/src/atlas/infra/db/session.py#L30) | `() → bool` | Whether this is Postgres (cloud) rather than SQLite (local). |
-| [`session`](../../backend/src/atlas/infra/db/session.py#L35) (async) | `() → AsyncIterator[AsyncSession]` | A database session: committed when the block ends, rolled back if it raises. |
-| [`ping`](../../backend/src/atlas/infra/db/session.py#L45) (async) | `() → None` | Check the database answers (for /readyz). |
-| [`create_all`](../../backend/src/atlas/infra/db/session.py#L51) (async) | `() → None` | Tests and throwaway setups only; real deployments use Alembic migrations. |
-| [`dispose`](../../backend/src/atlas/infra/db/session.py#L59) (async) | `() → None` | Close every database connection. |
+| [`session`](../../backend/src/atlas/infra/db/session.py#L27) (async) | `() → AsyncIterator[AsyncSession]` | A database session: committed when the block ends, rolled back if it raises. |
+| [`ping`](../../backend/src/atlas/infra/db/session.py#L37) (async) | `() → None` | Check the database answers (for /readyz). |
+| [`create_all`](../../backend/src/atlas/infra/db/session.py#L43) (async) | `() → None` | Tests and throwaway setups only; the app itself uses Alembic migrations. |
+| [`dispose`](../../backend/src/atlas/infra/db/session.py#L49) (async) | `() → None` | Close every database connection. |
 
 Uses: [infra.db.models](infra.md#atlas-infra-db-models)
 
-Used by: [container](core.md#atlas-container), [services.assistant](services.md#atlas-services-assistant), [services.onboarding](services.md#atlas-services-onboarding), [services.servers](services.md#atlas-services-servers)
+Used by: [container](core.md#atlas-container), [services.assistant](services.md#atlas-services-assistant), [services.onboarding](services.md#atlas-services-onboarding), [services.servers](services.md#atlas-services-servers), [services.storage](services.md#atlas-services-storage)
 
 <a id="atlas-infra-db-types"></a>
 
 ### infra.db.types
 
-[`backend/src/atlas/infra/db/types.py`](../../backend/src/atlas/infra/db/types.py) · 98 lines
+[`backend/src/atlas/infra/db/types.py`](../../backend/src/atlas/infra/db/types.py) · 89 lines
 
 > Column types that work on both SQLite (local) and Postgres (cloud).
 
@@ -655,13 +626,12 @@ Text encrypted in the database and plain in Python. Database.__init__ puts the c
 
 #### class `VectorType(TypeDecorator[list[float]])`
 
-pgvector `vector` on Postgres (no fixed dimension, so users can bring any embedding model), float32 bytes on SQLite where similarity is computed in-process.
+An embedding as float32 bytes (no fixed dimension, so users can bring any embedding model); similarity is computed in-process.
 
 | Name | Arguments | What it does |
 |---|---|---|
-| [`load_dialect_impl`](../../backend/src/atlas/infra/db/types.py#L76) | `(dialect) → TypeEngine[Any]` | A pgvector column on Postgres, bytes on SQLite. |
-| [`process_bind_param`](../../backend/src/atlas/infra/db/types.py#L83) | `(value, dialect) → Any` | A vector on its way into the database: a list on Postgres, packed float32 bytes on SQLite. |
-| [`process_result_value`](../../backend/src/atlas/infra/db/types.py#L91) | `(value, dialect) → Any` | A vector on its way out, as a list of floats. |
+| [`process_bind_param`](../../backend/src/atlas/infra/db/types.py#L76) | `(value, dialect) → Any` | A vector on its way into the database, as packed float32 bytes. |
+| [`process_result_value`](../../backend/src/atlas/infra/db/types.py#L82) | `(value, dialect) → Any` | A vector on its way out, as a list of floats. |
 
 Constants: `SEALED`, `UNREADABLE`
 
@@ -720,6 +690,7 @@ Data access, one file per area. A repository for someone's data is created with 
 | [_base.py](#atlas-infra-db-repositories-base) | Shared by the repositories: the base for user-owned data, and the run states that count as unfinished. |
 | [accounts.py](#atlas-infra-db-repositories-accounts) | Accounts and sign-in: users, password-reset and email tokens, sessions, desktop devices. |
 | [connections.py](#atlas-infra-db-repositories-connections) | Connections to apps: a person's credentials, OAuth sign-ins in progress, and the OAuth apps (providers) Atlas signs in through. |
+| [housekeeping.py](#atlas-infra-db-repositories-housekeeping) | App-wide clean-up queries for the storage service: how much each kind of data takes, and removing what's past its keep-for date. Like RunSweep, these work across every account on this computer; the storage service decides what to remove, and nothing here touches a run that hasn't finished. |
 | [llm_profiles.py](#atlas-infra-db-repositories-llmprofiles) | The models a person has set up (provider, model, encrypted key). |
 | [meta.py](#atlas-infra-db-repositories-meta) | App-wide values (the catalog version), and the startup job that encrypts rows written before encryption. |
 | [policies.py](#atlas-infra-db-repositories-policies) | A person's rules for what tools may do without asking. |
@@ -730,16 +701,16 @@ Data access, one file per area. A repository for someone's data is created with 
 
 ### infra.db.repositories
 
-[`backend/src/atlas/infra/db/repositories/__init__.py`](../../backend/src/atlas/infra/db/repositories/__init__.py) · 17 lines
+[`backend/src/atlas/infra/db/repositories/__init__.py`](../../backend/src/atlas/infra/db/repositories/__init__.py) · 18 lines
 
 > Data access. User-owned data is only reachable through repositories constructed with a
 > user_id, and every query they run filters on it.
 >
 > One module per area; everything is importable from here.
 
-Uses: [infra.db.repositories._base](infra.md#atlas-infra-db-repositories-base), [infra.db.repositories.accounts](infra.md#atlas-infra-db-repositories-accounts), [infra.db.repositories.connections](infra.md#atlas-infra-db-repositories-connections), [infra.db.repositories.llm_profiles](infra.md#atlas-infra-db-repositories-llmprofiles), [infra.db.repositories.meta](infra.md#atlas-infra-db-repositories-meta), [infra.db.repositories.policies](infra.md#atlas-infra-db-repositories-policies), [infra.db.repositories.runs](infra.md#atlas-infra-db-repositories-runs), [infra.db.repositories.tools](infra.md#atlas-infra-db-repositories-tools)
+Uses: [infra.db.repositories._base](infra.md#atlas-infra-db-repositories-base), [infra.db.repositories.accounts](infra.md#atlas-infra-db-repositories-accounts), [infra.db.repositories.connections](infra.md#atlas-infra-db-repositories-connections), [infra.db.repositories.housekeeping](infra.md#atlas-infra-db-repositories-housekeeping), [infra.db.repositories.llm_profiles](infra.md#atlas-infra-db-repositories-llmprofiles), [infra.db.repositories.meta](infra.md#atlas-infra-db-repositories-meta), [infra.db.repositories.policies](infra.md#atlas-infra-db-repositories-policies), [infra.db.repositories.runs](infra.md#atlas-infra-db-repositories-runs), [infra.db.repositories.tools](infra.md#atlas-infra-db-repositories-tools)
 
-Used by: [cli](entry-points.md#atlas-cli), [container](core.md#atlas-container), [services.assistant](services.md#atlas-services-assistant), [services.auth](services.md#atlas-services-auth), [services.catalog](services.md#atlas-services-catalog), [services.chats](services.md#atlas-services-chats), [services.connections](services.md#atlas-services-connections), [services.conversation](services.md#atlas-services-conversation), [services.desktop](services.md#atlas-services-desktop), [services.flow](services.md#atlas-services-flow), [services.llm_onboarding](services.md#atlas-services-llmonboarding), [services.models](services.md#atlas-services-models), [services.oauth](services.md#atlas-services-oauth), [services.onboarding](services.md#atlas-services-onboarding), [services.policies](services.md#atlas-services-policies), [services.preferences](services.md#atlas-services-preferences), [services.search.tool_index](services.md#atlas-services-search-toolindex), [services.servers](services.md#atlas-services-servers), [services.setup](services.md#atlas-services-setup), [workers.arq_worker](entry-points.md#atlas-workers-arqworker)
+Used by: [cli](entry-points.md#atlas-cli), [container](core.md#atlas-container), [services.assistant](services.md#atlas-services-assistant), [services.auth](services.md#atlas-services-auth), [services.catalog](services.md#atlas-services-catalog), [services.chats](services.md#atlas-services-chats), [services.connections](services.md#atlas-services-connections), [services.conversation](services.md#atlas-services-conversation), [services.desktop](services.md#atlas-services-desktop), [services.flow](services.md#atlas-services-flow), [services.llm_onboarding](services.md#atlas-services-llmonboarding), [services.models](services.md#atlas-services-models), [services.oauth](services.md#atlas-services-oauth), [services.onboarding](services.md#atlas-services-onboarding), [services.policies](services.md#atlas-services-policies), [services.preferences](services.md#atlas-services-preferences), [services.search.tool_index](services.md#atlas-services-search-toolindex), [services.servers](services.md#atlas-services-servers), [services.setup](services.md#atlas-services-setup), [services.storage](services.md#atlas-services-storage)
 
 <a id="atlas-infra-db-repositories-base"></a>
 
@@ -759,7 +730,7 @@ Base for repositories scoped to one user.
 
 Constants: `UNFINISHED`
 
-Used by: [infra.db.repositories](infra.md#atlas-infra-db-repositories), [infra.db.repositories.connections](infra.md#atlas-infra-db-repositories-connections), [infra.db.repositories.llm_profiles](infra.md#atlas-infra-db-repositories-llmprofiles), [infra.db.repositories.policies](infra.md#atlas-infra-db-repositories-policies), [infra.db.repositories.runs](infra.md#atlas-infra-db-repositories-runs), [infra.db.repositories.tools](infra.md#atlas-infra-db-repositories-tools)
+Used by: [infra.db.repositories](infra.md#atlas-infra-db-repositories), [infra.db.repositories.connections](infra.md#atlas-infra-db-repositories-connections), [infra.db.repositories.housekeeping](infra.md#atlas-infra-db-repositories-housekeeping), [infra.db.repositories.llm_profiles](infra.md#atlas-infra-db-repositories-llmprofiles), [infra.db.repositories.policies](infra.md#atlas-infra-db-repositories-policies), [infra.db.repositories.runs](infra.md#atlas-infra-db-repositories-runs), [infra.db.repositories.tools](infra.md#atlas-infra-db-repositories-tools)
 
 <a id="atlas-infra-db-repositories-accounts"></a>
 
@@ -840,6 +811,33 @@ Used by: [infra.db.repositories](infra.md#atlas-infra-db-repositories)
 | [`get`](../../backend/src/atlas/infra/db/repositories/connections.py#L70) (async) | `(auth_ref) → m.OAuthProvider \| None` | How to sign in to an app (its addresses and client), or None. |
 | [`list`](../../backend/src/atlas/infra/db/repositories/connections.py#L74) (async) | `() → list[m.OAuthProvider]` | Every app sign-in is set up for. |
 | [`upsert`](../../backend/src/atlas/infra/db/repositories/connections.py#L78) (async) | `(auth_ref, **fields) → m.OAuthProvider` | Add or update how to sign in to an app. |
+
+Uses: [infra.db](infra.md#atlas-infra-db), [infra.db.repositories._base](infra.md#atlas-infra-db-repositories-base)
+
+Used by: [infra.db.repositories](infra.md#atlas-infra-db-repositories)
+
+<a id="atlas-infra-db-repositories-housekeeping"></a>
+
+### infra.db.repositories.housekeeping
+
+[`backend/src/atlas/infra/db/repositories/housekeeping.py`](../../backend/src/atlas/infra/db/repositories/housekeeping.py) · 69 lines
+
+> App-wide clean-up queries for the storage service: how much each kind of data takes, and removing what's past
+> its keep-for date. Like RunSweep, these work across every account on this computer; the storage service decides
+> what to remove, and nothing here touches a run that hasn't finished.
+
+#### class `Housekeeping`
+
+| Name | Arguments | What it does |
+|---|---|---|
+| [`__init__`](../../backend/src/atlas/infra/db/repositories/housekeeping.py#L19) | `(s) → None` | – |
+| [`sizes`](../../backend/src/atlas/infra/db/repositories/housekeeping.py#L22) (async) | `() → dict[str, int]` | Bytes of stored data by kind (the database file itself is a little bigger: indexes and free pages). |
+| [`slim_runs`](../../backend/src/atlas/infra/db/repositories/housekeeping.py#L34) (async) | `(before, limit) → int` | Finished runs last changed before `before`: their stored tool results go, and their saved state shrinks to what the chat shows (the request, the plan, the reply). Undo and the step-by-step view go with it. |
+| [`old_chats`](../../backend/src/atlas/infra/db/repositories/housekeeping.py#L52) (async) | `(before) → list[tuple[str, str]]` | (user id, chat id) of chats untouched since `before` with nothing still working or waiting in them. |
+| [`drop_audit`](../../backend/src/atlas/infra/db/repositories/housekeeping.py#L59) (async) | `(before) → int` | Audit entries older than `before`. |
+| [`drop_sign_in_attempts`](../../backend/src/atlas/infra/db/repositories/housekeeping.py#L65) (async) | `(before) → int` | Sign-in attempts (OAuth state and PKCE verifier) started before `before`: long finished or abandoned. |
+
+Constants: `SLIM_KEYS`
 
 Uses: [infra.db](infra.md#atlas-infra-db), [infra.db.repositories._base](infra.md#atlas-infra-db-repositories-base)
 
@@ -1395,12 +1393,12 @@ Used by: [cli](entry-points.md#atlas-cli), [services.models](services.md#atlas-s
 
 ## atlas/infra/queue/
 
-Background jobs: in the API process on the desktop, or through Redis to workers in the cloud. Jobs for one run never overlap.
+Background jobs, run as tasks in the app's own process. Jobs for one run never overlap.
 
 | File | What it's for |
 |---|---|
 | [__init__.py](#atlas-infra-queue) | – |
-| [jobs.py](#atlas-infra-queue-jobs) | Background job queue. Local mode runs jobs as asyncio tasks in the API process; cloud mode sends them to arq workers through Redis. Jobs for the same run never overlap. |
+| [jobs.py](#atlas-infra-queue-jobs) | Background job queue: jobs run as asyncio tasks in Atlas's own process. Jobs for the same run never overlap. |
 
 <a id="atlas-infra-queue"></a>
 
@@ -1412,41 +1410,31 @@ Background jobs: in the API process on the desktop, or through Redis to workers 
 
 ### infra.queue.jobs
 
-[`backend/src/atlas/infra/queue/jobs.py`](../../backend/src/atlas/infra/queue/jobs.py) · 63 lines
+[`backend/src/atlas/infra/queue/jobs.py`](../../backend/src/atlas/infra/queue/jobs.py) · 47 lines
 
-> Background job queue. Local mode runs jobs as asyncio tasks in the API process; cloud
-> mode sends them to arq workers through Redis. Jobs for the same run never overlap.
+> Background job queue: jobs run as asyncio tasks in Atlas's own process. Jobs for the same run never overlap.
 
 #### class `JobQueue(Protocol)`
 
 | Name | Arguments | What it does |
 |---|---|---|
-| [`enqueue`](../../backend/src/atlas/infra/queue/jobs.py#L16) (async) | `(job, *, wait) → None` | Run a job in the background; with `wait`, return once it's done. |
+| [`enqueue`](../../backend/src/atlas/infra/queue/jobs.py#L15) (async) | `(job, *, wait) → None` | Run a job in the background; with `wait`, return once it's done. |
 
 #### class `InProcessQueue`
 
 | Name | Arguments | What it does |
 |---|---|---|
-| [`__init__`](../../backend/src/atlas/infra/queue/jobs.py#L21) | `(handler) → None` | – |
-| [`enqueue`](../../backend/src/atlas/infra/queue/jobs.py#L34) (async) | `(job, *, wait) → None` | Run a job as a task in this process (or now, with `wait`). Jobs for the same run take turns. |
-| [`drain`](../../backend/src/atlas/infra/queue/jobs.py#L43) (async) | `() → None` | Wait for every job still running. |
+| [`__init__`](../../backend/src/atlas/infra/queue/jobs.py#L20) | `(handler) → None` | – |
+| [`enqueue`](../../backend/src/atlas/infra/queue/jobs.py#L33) (async) | `(job, *, wait) → None` | Run a job as a task in this process (or now, with `wait`). Jobs for the same run take turns. |
+| [`drain`](../../backend/src/atlas/infra/queue/jobs.py#L42) (async) | `() → None` | Wait for every job still running. |
 
 <details><summary>1 internal method</summary>
 
 | Name | Arguments | What it does |
 |---|---|---|
-| [`_run`](../../backend/src/atlas/infra/queue/jobs.py#L26) (async) | `(job) → None` | – |
+| [`_run`](../../backend/src/atlas/infra/queue/jobs.py#L25) (async) | `(job) → None` | – |
 
 </details>
-
-#### class `ArqQueue`
-
-Cloud mode. `wait=True` is ignored: callers poll the run instead.
-
-| Name | Arguments | What it does |
-|---|---|---|
-| [`__init__`](../../backend/src/atlas/infra/queue/jobs.py#L52) | `(redis_url) → None` | – |
-| [`enqueue`](../../backend/src/atlas/infra/queue/jobs.py#L56) (async) | `(job, *, wait) → None` | Send a job to the workers through Redis. |
 
 Uses: [core.logging](core.md#atlas-core-logging)
 

@@ -43,7 +43,7 @@ def register(container: Container) -> None:
 
 
 def settings(tmp: Path) -> Settings:
-    return Settings(mode="local", single_user=False, data_dir=tmp, database_url=f"sqlite+aiosqlite:///{tmp / 'atlas.db'}")
+    return Settings(single_user=False, data_dir=tmp, database_url=f"sqlite+aiosqlite:///{tmp / 'atlas.db'}")
 
 
 async def boot(tmp: Path) -> Container:

@@ -22,40 +22,48 @@ infra/      Adapters to the outside: database (SQLAlchemy + Alembic; repositorie
 core/       Settings, errors, logging, secret redaction, encryption. Imports nothing else from Atlas.
 library/    The local file library: extraction, models, store, search; folders.py (rules), jobs.py
             (the background indexing thread) and manager.py (what the app and tools use).
-plugins/    Built-in tools that need this computer: laptop, library (local mode only).
-workers/    Background execution (arq) for cloud mode.
+plugins/    Built-in tools that need this computer: laptop, library.
 container.py  The composition root: every service is built here, once, from Settings.
 ```
 
 Dependencies point inward: `api → services → domain`, with `services → infra` for I/O. `domain` imports nothing from the other layers.
 
-## Deployment modes
+## Runs on this computer only
 
-One codebase, chosen by `ATLAS_MODE`:
+| | |
+|---|---|
+| Database | SQLite in `~/.atlas` (folder is `0700`) |
+| Vector search | numpy, in-process |
+| Background jobs | asyncio tasks in the app's own process |
+| Secrets | generated once and kept in the OS keychain (a `0600` file in `~/.atlas` if there's no keychain) |
+| User-supplied URLs | localhost allowed (Ollama, LM Studio) |
+| Migrations | applied on `atlas serve` |
+| Sign-in | single-user: no accounts; a launch token or the app-lock passphrase opens a session (`ATLAS_SINGLE_USER=false` for several accounts on one computer) |
+| Web UI | `atlas serve` serves it at `/app/` (from the package, or the repo's `frontend/public`) |
+| Who can reach it | only this computer: it listens on 127.0.0.1 and refuses other hosts and other sites' pages |
+| Account emails | written to the log, never sent |
 
-| | `local` | `cloud` |
-|---|---|---|
-| Database | SQLite in `~/.atlas` (folder is `0700`) | Postgres |
-| Vector search | numpy, in-process | pgvector (`<=>` cosine) |
-| Background jobs | asyncio tasks in the API process | arq workers via Redis |
-| Secrets | generated into `~/.atlas` (`0600`) | must be provided |
-| User-supplied URLs | localhost allowed (Ollama, LM Studio) | https only, private/reserved IPs blocked |
-| Migrations | applied on `atlas serve` | `atlas migrate` as a release step |
-| Sign-in | single-user: no accounts; a launch token or the app-lock passphrase opens a session (`ATLAS_SINGLE_USER=false` for accounts) | accounts, email verification, sessions |
-| Web UI | `atlas serve` serves it at `/app/` (from the package, or the repo's `frontend/public`) | its own deployment (`frontend/`, nginx) |
-| Laptop tools, file library | on by default (single-user) | refused (they would act on the server) |
-| Default model | any URL, including the laptop's Ollama | a hosted API under the operator's key, or the operator's own model servers |
+The multi-user server version (Postgres, Redis workers, SMTP, Docker Compose) was removed; it's kept under the git
+tag `archive/cloud-mode`.
 
-### Cloud deployables
+### Storage
 
-```
-browser ──► web (frontend/, nginx) ──/v1──► api ──► Postgres, Redis
-                 static files               worker ──► Redis jobs, SMTP, model APIs
-```
+`services/storage.py` keeps the data folder inside a limit the owner sets (Settings → Storage, `GET/PUT /v1/storage`,
+`POST /v1/storage/clean`). A clean-up runs at startup and every hour (`StorageService.keep_tidy`, started with the
+app like the run sweeper):
 
-`web` and `api` ship as separate images and scale separately. By default `web` forwards `/v1`, `/healthz` and `/readyz` to the API. The browser then sees one origin, the refresh cookie stays first-party with `SameSite=Strict`, and no CORS is needed. nginx overwrites `X-Forwarded-For` with the client address, and the API trusts that header only from `ATLAS_FORWARDED_ALLOW_IPS`.
+- **Finished runs** older than `details_days` (30) are slimmed: the stored tool results go and the snapshot keeps only
+  what the chat shows (request, plan, reply, notes). Undo and the step trace go with them. Unfinished runs are never touched.
+- **Chats** untouched for `chats_days` are removed, with an audit entry saying so; 0 (the default) keeps them forever.
+  A chat with something working or waiting is never removed.
+- **The audit log** keeps `audit_days` (365; 0 is forever). **Local MCP logs** are cut back to their last `log_mb`.
+  Sign-in attempts and expired tokens go after a day.
+- Then the database is compacted (WAL checkpoint; VACUUM when over a fifth of it is free).
 
-The web app can also call the API on its own origin (`ATLAS_API_URL` on the web image, `ATLAS_CORS_ORIGINS` on the API). Both must then be on the same site, such as `app.` and `api.` under one domain, or browsers won't send the cookie. Email links use `ATLAS_WEB_URL`; OAuth callbacks use `ATLAS_PUBLIC_BASE_URL`.
+The limit counts the whole data folder. At 80% the app warns; at 90% the clean-up also slims every finished run.
+Full (the limit, or less than `min_free_mb` free on the disk): `AssistantService.chat` refuses new requests with
+`507 storage_full`, and file indexing pauses (and resumes by itself once there's room, unless the person paused it).
+Runs already working finish. Nothing a person made is removed to make room.
 
 ## Multi-tenancy
 
@@ -153,10 +161,10 @@ Resolution per role: the user's default profile → the server default from sett
   differ when it runs, gets its own approval. A tool that policy marks "ask" works the same way.
 - **Unknown tools:** a tool's risk is guessed from what it says about itself. Only a name starting with a
   reading verb counts as a read; an unrecognised MCP tool counts as `send`, so it asks first.
-- **Persistence:** runs are JSON snapshots in `runs`; any API process or worker can resume them.
+- **Persistence:** runs are JSON snapshots in `runs`, so a run survives a restart of the app.
 - **Live updates:** `GET /v1/runs/{id}/events` and `GET /v1/library/events` are server-sent events. A
   run's stream wakes as soon as this process saves the run (`core/changes.py`), and otherwise rechecks
-  every 2 s, which catches cloud workers. Streams end after 5 minutes and the client reconnects, so an
+  every 2 s. Streams end after 5 minutes and the client reconnects, so an
   ended session also stops its streams.
 
 ### Principles of planning and execution
@@ -203,10 +211,10 @@ These are the rules the planner, executor and rethink are built on. Each one is 
 A run is one JSON document (`runs.snapshot`), and only the job working on it writes to it. It's saved after each wave of steps, after every call with side effects, and at each undo.
 
 - **Before a side effect:** a call that isn't safe to repeat (not a read, not idempotent) is written to `inflight` before it starts, and cleared once it's finished and saved.
-- **Heartbeat:** a running job touches `updated_at` every 30 seconds. No heartbeat for 2 minutes means the worker is gone.
-- **The sweep:** local mode sweeps at startup and every minute, cloud workers every minute. Exactly one sweep takes each abandoned run (a conditional update).
+- **Heartbeat:** a running job touches `updated_at` every 30 seconds. No heartbeat for 2 minutes means the job is gone.
+- **The sweep:** at startup and every minute. Exactly one sweep takes each abandoned run (a conditional update).
 - **Picking a run up:** nothing planned yet: plan again. A question still open: back to waiting. Otherwise it continues from the last save: finished steps stay finished, reads run again, and anything left in `inflight` comes back to the user, whatever they approved before. After 3 restarts the run fails.
-- **Queue redelivery:** a job arq delivers a second time does nothing, and `start` only proceeds from `queued`. The sweep owns recovery, so a run has one path back.
+- **One path back:** `start` only proceeds from `queued`, so a second start does nothing. The sweep owns recovery.
 - **Paused runs expire:** 24 hours for approvals, 7 days for questions and sign-ins (`ATLAS_APPROVAL_TTL_S`, `ATLAS_QUESTION_TTL_S`). Changes already made stay in place, and Undo stays available.
 
 Other limits: `ATLAS_RUN_TIMEOUT_S` is working time across the whole run, not counting pauses. A run makes at most 5 calls at once, and one write at a time per app. A patch can't be patched and adds at most 3 steps.
@@ -224,13 +232,12 @@ When a run finishes, one more LLM call writes the answer from the results (fence
 - Structured outputs only, with a fixed allowed-actions envelope for repairs.
 - Budgets on LLM calls, tool calls and time.
 - Egress: HTTP tools call only the endpoint set at registration.
-- Outbound URL checks against private networks in cloud mode.
 - The agent never executes financial actions.
 
-## The desktop app (single-user local mode)
+## The desktop app (single-user)
 
 One person's app on their own computer. The account system stays (sessions, cookies, device tokens all work as
-in cloud mode); only the way in differs:
+with accounts); only the way in differs:
 
 - **Owner.** One built-in admin account owns everything. A local database from before keeps its oldest admin.
 - **Launch token.** Each `atlas serve` makes a random one-time token and writes it, with the URL, to
@@ -285,24 +292,24 @@ Library screen / setup ──► LibraryManager ──► library.json (folders,
 
 ## Accounts and sign-in
 
-All accounts live in the server's database (Postgres in the cloud). A desktop app signs in to the same accounts; only things that must stay on the laptop (the file index) are local.
+With `ATLAS_SINGLE_USER=false`, several people on one computer have their own accounts in the same SQLite database.
 
-- **Sign-up.** In cloud mode new accounts confirm their email first. Sign-up and "forgot password" answer the same whether or not the email has an account, and unknown emails take as long to reject as wrong passwords, so neither reveals who has an account. The first admin is made with `atlas create-admin` (in local mode the first sign-up is admin).
+- **Sign-up.** With `ATLAS_REQUIRE_EMAIL_VERIFICATION=true` new accounts confirm their email first. Sign-up and "forgot password" answer the same whether or not the email has an account, and unknown emails take as long to reject as wrong passwords, so neither reveals who has an account. The first sign-up is admin (or make one with `atlas create-admin`).
 - **Sessions.** Each sign-in is a row in `auth_sessions`. The 15-minute access token carries the session id, and every request checks the session is still open, so ending a session (sign out, "sign out everywhere", removing it from the Account page, a password change or reset) stops its tokens at once. Sessions renew for 30 days of inactivity and end after 90 days regardless.
 - **Refresh tokens** are stored as hashes and work once. Using one that was already spent ends the session: a copied token is useless as soon as either party uses it. A 20-second grace covers two browser tabs refreshing together.
 - **Browsers vs apps.** The web UI keeps the access token in memory and the refresh token in an httpOnly, SameSite=Strict cookie limited to `/v1/auth`, which page scripts can't read. Apps (desktop, CLI) get the refresh token in the body and keep it in the OS keychain. Device tokens (`dev_…`) can chat and use local files but can't manage the account.
-- **Email** goes through the worker, encrypted in the queue, over SMTP: any provider in production, Mailpit locally.
-- **Rate limits** live in Redis in cloud mode, shared by every API replica: sign-in, sign-up and reset are limited per client IP, chat and tool calls per user. The account lockout (5 wrong passwords, 5 minutes) is in the database.
+- **Email** (confirmation, reset links) is encrypted in the job queue and written to Atlas's log; nothing is sent off the computer.
+- **Rate limits** are kept in memory: sign-in, sign-up and reset are limited per client, chat and tool calls per user. The account lockout (5 wrong passwords, 5 minutes) is in the database.
 - **Key rotation.** Put the old signing key in `ATLAS_PREVIOUS_SECRET_KEYS`; tokens it signed keep working until they expire.
 
 ## Status
 
 | Area | State |
 |---|---|
-| Registry, onboarding (MCP, OpenAPI), hybrid search, session cache | built, tested on SQLite and Postgres + pgvector |
+| Registry, onboarding (MCP, OpenAPI), hybrid search, session cache | built, tested |
 | BYO LLM and embeddings, encrypted credentials | built (providers tested against mocked HTTP) |
 | Planner, executor, reactive ladder, sagas, persisted runs | built, tested end to end |
-| Accounts: sessions, refresh-reuse detection, email verification, password reset, browser cookie, devices, key rotation, shared rate limits | built; tested on SQLite and Postgres, and end to end against the compose stack (`deploy/smoke.py`) |
+| Accounts: sessions, refresh-reuse detection, email verification, password reset, browser cookie, devices, key rotation, shared rate limits | built, tested |
 | Human-in-the-loop pauses (approval, question, connect) | built; resuming after a process restart tested |
 | Outbound check (per-call approval for writes leaving the computer with earlier data) | built, unit tested; shown in the chat screen |
 | Desktop keys in the OS keychain, backup/restore | built, unit tested (keychain faked in tests); used for real on Windows |
@@ -314,7 +321,6 @@ All accounts live in the server's database (Postgres in the cloud). A desktop ap
 | Local multimodal library (`atlas.library`, `atlas.plugins.library`) | built: PDFs (pypdfium2 + pdfplumber), images, text, docx/pptx/xlsx, audio, video; SQLite + FTS5 + sqlite-vec; 23 end-to-end tests with real models on CUDA (`pytest -m models`, ~130 s on an RTX 4070). Folders, rules, background batched job with pause/resume/cancel, power and gentle modes: unit-tested with a stand-in engine, and run for real from the web app. Next: OCR on the GPU (onnxruntime-gpu), legacy .doc/.xls/.ppt, encryption at rest (SQLCipher) |
 | Desktop mode | built: no accounts, one-time launch token, app lock, loopback Host/Origin checks, first-run setup; API-tested, and driven in Edge end to end (launch, setup, indexing, lock, unlock) |
 | Web app | plain ES modules (`frontend/public/js`: core, auth, folders, one module per screen), strict CSP, fonts served locally |
-| Background jobs | in-process tested; arq worker runs runs and emails through real Redis in the compose stack |
+| Background jobs | in-process, tested |
 | Nango-managed OAuth | token fetch implemented, not tested against a live Nango |
-| Docker image / compose | built and run: Postgres + pgvector, Redis, Mailpit, migrate, API, worker, all healthy; CI boots it and runs the smoke test |
-| Next | desktop shell (Tauri) and installers; encrypting stored keys with the app-lock passphrase; Postgres full-text search instead of in-process BM25 at scale; streaming run updates (SSE) |
+| Next | storage limits and clean-up; desktop shell (Tauri) and installers; encrypting stored keys with the app-lock passphrase |

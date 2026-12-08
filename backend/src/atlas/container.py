@@ -1,5 +1,5 @@
-"""Composition root: builds every service once from Settings. The API, the CLI, the
-worker and the tests all start here, so wiring lives in exactly one place."""
+"""Composition root: builds every service once from Settings. The API, the CLI and the tests all start here,
+so wiring lives in exactly one place."""
 from __future__ import annotations
 
 import importlib
@@ -18,7 +18,7 @@ from atlas.infra.db.repositories import seal_existing
 from atlas.infra.db.session import Database
 from atlas.infra.email import Email, Mailer, make_mailer
 from atlas.infra.embeddings.providers import HashingEmbedder
-from atlas.infra.queue.jobs import ArqQueue, InProcessQueue, JobQueue
+from atlas.infra.queue.jobs import InProcessQueue, JobQueue
 from atlas.integrations.mcp_registry import Registry
 from atlas.services.auth import AuthService
 from atlas.services.catalog import CatalogService
@@ -35,6 +35,7 @@ from atlas.services.preferences import PreferenceService
 from atlas.services.search.tool_index import ToolIndex
 from atlas.services.servers import ServerService
 from atlas.services.setup import SetupService
+from atlas.services.storage import StorageService
 
 
 class Container:
@@ -42,24 +43,25 @@ class Container:
                  http_factory: Callable[[], httpx.AsyncClient] | None = None,
                  retry_delay: float = 0.5, mailer: Mailer | None = None) -> None:
         self.settings = settings
-        self.mailer = mailer or make_mailer(settings)
+        self.mailer = mailer or make_mailer()
         self.cipher = Cipher(settings.encryption_key)
         self.db = Database(settings.database_url, self.cipher)
         self.natives = NativeRegistry()
-        self.index = ToolIndex(is_postgres=self.db.is_postgres)
+        self.index = ToolIndex()
         self.catalog = CatalogService(self.index)
         self.models = ModelService(settings, self.cipher, http_factory)
         self.policies = PolicyService()
         self.chats = ChatService()
         self.setup = SetupService()
         self.preferences = PreferenceService(settings)
+        self.storage = StorageService(settings, self.db)
         self.oauth = OAuthService(settings, self.cipher)
         self.connections = ConnectionService(self.cipher, settings=settings, oauth=self.oauth,
                                              nango_url=settings.nango_url, nango_secret=settings.nango_secret_key)
         self.http_client: httpx.AsyncClient | None = None     # shared by HTTP tools; None = adapter default
         self.outbound = httpx.AsyncClient(timeout=20)          # model onboarding (provider model lists, OpenRouter)
-        # MCP servers that are programs on this computer: the desktop app only, never a server others reach
-        self.local_mcp = LocalServers(settings.data_dir / "logs" / "mcp") if settings.mode == "local" else None
+        # MCP servers that are programs on this computer
+        self.local_mcp = LocalServers(settings.data_dir / "logs" / "mcp")
         self.registry = Registry(settings.mcp_registry_url)
         self.onboarding = OnboardingService(self.catalog, allow_private=bool(settings.allow_private_endpoints),
                                             cipher=self.cipher, local=self.local_mcp)
@@ -72,12 +74,10 @@ class Container:
                                                max_tokens=settings.max_tokens_per_run,
                                                max_seconds=settings.run_timeout_s), retry_delay=retry_delay,
                                  connect_mode=settings.connect_mode, confirm_outbound=settings.confirm_outbound,
-                                 # an answer can reach a waiting call only in this process: with workers, pause
-                                 elicit_wait_s=0 if settings.queue == "arq" else settings.elicit_wait_s)
+                                 elicit_wait_s=settings.elicit_wait_s)
         from atlas.services.assistant import AssistantService
         self.assistant = AssistantService(self)
-        self.queue: JobQueue = (ArqQueue(settings.redis_url) if settings.queue == "arq"
-                                else InProcessQueue(self.handle_job))
+        self.queue: JobQueue = InProcessQueue(self.handle_job)
         self.servers = ServerService(settings=settings, db=self.db, cipher=self.cipher, queue=self.queue,
                                      onboarding=self.onboarding, catalog=self.catalog, oauth=self.oauth,
                                      connections=self.connections, registry=self.registry, local=self.local_mcp)
@@ -88,6 +88,7 @@ class Container:
         self._shutdown: list[Callable[[], None]] = []
         for spec in plugins or []:
             self.load_plugin(spec)
+        self.storage.library = self.library          # set by the library plugin, if it's loaded
 
     def load_plugin(self, spec: str) -> Any:
         """`package.module` or `package.module:function`; the function receives the container
@@ -105,14 +106,14 @@ class Container:
         self._shutdown.append(fn)
 
     async def handle_job(self, job: dict[str, Any]) -> None:
-        """Every background job lands here, in the worker (cloud) or the API process (local)."""
+        """Every background job lands here, in the app's own process."""
         if job["type"] == "email":
             await self.mailer.send(Email(**json.loads(self.cipher.decrypt(job["email"]))))
         else:
             await self.assistant.handle_job(job)
 
     async def _queue_email(self, msg: Email) -> None:
-        # encrypted: reset and verification links must not sit readable in Redis or in job logs
+        # encrypted: reset and verification links must not sit readable in job logs
         body = json.dumps({"to": msg.to, "subject": msg.subject, "text": msg.text, "html": msg.html})
         await self.queue.enqueue({"type": "email", "key": "email", "email": self.cipher.encrypt(body)})
 

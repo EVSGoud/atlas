@@ -68,9 +68,8 @@ _BLOCKED_HOSTS = {"metadata.google.internal", "metadata", "instance-data"}
 def check_outbound_url(url: str, *, allow_private: bool) -> str:
     """Validate a user-supplied URL (LLM endpoint, MCP server) before we call it.
 
-    Cloud mode (allow_private=False): https only, and the host must not resolve to a
-    loopback, private, link-local or reserved address (blocks reaching our own network
-    or cloud metadata). Local mode allows http://localhost so Ollama/LM Studio work.
+    allow_private=True (the default) allows http://localhost so Ollama/LM Studio work. allow_private=False:
+    https only, and the host must not resolve to a loopback, private, link-local or reserved address.
     """
     parsed = urlparse(url)
     if parsed.scheme not in ("https", "http") or not parsed.hostname:

@@ -114,17 +114,6 @@ async def test_a_second_start_job_does_nothing(paused, container):
     assert (await row_of(container, body["run_id"])).snapshot == before
 
 
-async def test_a_redelivered_job_is_left_to_the_sweep():
-    pytest.importorskip("arq")
-    from atlas.workers.arq_worker import process_job
-
-    class Refuses:
-        async def handle_job(self, job):
-            raise AssertionError("must not run again")
-
-    await process_job({"c": Refuses(), "job_try": 2}, {"type": "start", "run_id": "r1"})
-
-
 async def test_a_paused_run_expires_and_can_still_be_undone(paused, container, client):
     me, body = paused
     run_id = body["run_id"]

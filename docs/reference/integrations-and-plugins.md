@@ -179,7 +179,7 @@ Optional built-in tools, enabled by settings: laptop control (files, apps, clipb
 
 ### plugins.laptop
 
-[`backend/src/atlas/plugins/laptop.py`](../../backend/src/atlas/plugins/laptop.py) · 681 lines
+[`backend/src/atlas/plugins/laptop.py`](../../backend/src/atlas/plugins/laptop.py) · 679 lines
 
 > Laptop control: files, apps, clipboard and system status on the machine Atlas runs on.
 >
@@ -219,8 +219,8 @@ Resolves user/model-supplied paths and refuses anything outside the allowed area
 |---|---|---|
 | [`xdg_folders`](../../backend/src/atlas/plugins/laptop.py#L101) | `(text, home) → dict[str, Path]` | Linux: the lines of ~/.config/user-dirs.dirs (`XDG_DESKTOP_DIR="$HOME/Escritorio"`): a desktop can be renamed. |
 | [`known_folders`](../../backend/src/atlas/plugins/laptop.py#L111) | `() → dict[str, Path]` | Where this person's Desktop, Documents, ... really are, on whatever computer this is. Windows lets them be moved, and OneDrive does it by default: "Desktop" is then not a folder of the home folder at all. Linux can rename them. macOS keeps them in the home folder (iCloud makes them links there), so there's nothing to look up. |
-| [`register`](../../backend/src/atlas/plugins/laptop.py#L225) | `(container) → Sandbox` | The plugin's entry point: the laptop tools, in local mode only, kept inside the root folder. |
-| [`register_tools`](../../backend/src/atlas/plugins/laptop.py#L235) | `(reg, box) → None` | Register the laptop tools: files and folders, apps, the clipboard and system status. |
+| [`register`](../../backend/src/atlas/plugins/laptop.py#L225) | `(container) → Sandbox` | The plugin's entry point: the laptop tools, kept inside the root folder. |
+| [`register_tools`](../../backend/src/atlas/plugins/laptop.py#L233) | `(reg, box) → None` | Register the laptop tools: files and folders, apps, the clipboard and system status. |
 
 <details><summary>8 internal functions</summary>
 
@@ -245,7 +245,7 @@ Uses: [domain.models](domain.md#atlas-domain-models), [infra.adapters.native](in
 
 ### plugins.library
 
-[`backend/src/atlas/plugins/library.py`](../../backend/src/atlas/plugins/library.py) · 90 lines
+[`backend/src/atlas/plugins/library.py`](../../backend/src/atlas/plugins/library.py) · 88 lines
 
 > Library search as an Atlas tool, so plans can find files by what's in them.
 >
@@ -266,7 +266,7 @@ What the tools need: the shared Library, with a clear error when there is none y
 
 | Name | Arguments | What it does |
 |---|---|---|
-| [`register`](../../backend/src/atlas/plugins/library.py#L32) | `(container) → LibraryManager` | The plugin's entry point: the file library and its tools, in local mode only. |
-| [`register_tools`](../../backend/src/atlas/plugins/library.py#L45) | `(reg, lazy) → None` | Register the library's tools: search files by content, and the indexing status. |
+| [`register`](../../backend/src/atlas/plugins/library.py#L32) | `(container) → LibraryManager` | The plugin's entry point: the file library and its tools. |
+| [`register_tools`](../../backend/src/atlas/plugins/library.py#L43) | `(reg, lazy) → None` | Register the library's tools: search files by content, and the indexing status. |
 
 Uses: [infra.adapters.native](infra.md#atlas-infra-adapters-native), [library.manager](library.md#atlas-library-manager)

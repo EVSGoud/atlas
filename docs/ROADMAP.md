@@ -1,13 +1,13 @@
 # Roadmap: from assistant to harness
 
-The goal: a harness any organisation can run in its own cloud, with its own models, tools and agents, onboarded through one set of rules.
+The goal: a harness that runs entirely on your own computer, with your own models, tools and agents, onboarded through one set of rules. Nothing leaves the computer unless you connect something that needs it.
 
 Decisions so far:
 
 - **The registry is the standard.** A tool is a registry entry that passes the onboarding rules. How it connects (HTTP endpoint, MCP, native) is a detail of its binding.
 - **Direct endpoints and MCP are both first-class.** A tool is a registry entry either way; MCP servers can be remote, a program on this computer, or picked from the official MCP Registry.
 - **Agents are tools.** Same entry, same rules, same call path. Slow calls and questions back are general tool features, and an agent's risk is the worst thing it can do.
-- **One deployment per organisation.** The deployment is the organisation, so there's no tenant column. One codebase, one versioned install; organisations differ only by config.
+- **Local only, for now.** The multi-user server version (Postgres, Redis workers, email, Docker Compose) was removed to keep Atlas on one computer. It's archived under the git tag `archive/cloud-mode`, so the organisation work in section 5 is parked.
 
 ## Where it stands
 
@@ -23,13 +23,19 @@ What that doesn't prove yet, and how to close each gap:
 | **Sign-in with a real MCP server** | Discovery is checked live against Notion, Linear, Sentry and Atlassian, but no one has completed a sign-in end to end | Add Notion's server, press Sign in, finish in the browser, run a chat that uses one of its tools. Then do the same for Linear |
 | **A full run with a real model in the browser** | Approvals, questions and sign-in pauses are tested through the API, not by a person clicking | One session per pause type with a hosted model, noting anything confusing. Turn each problem into a test |
 | **Speed on free model tiers** | Atlas's own work is under 5 s, but Groq's free tier (about 8,000 tokens a minute per model) adds waits of 20–90 s | Use a second small model for judgment steps and replies; send the reasoning steps a shorter tools block; show "waiting for the model's rate limit" in the chat; load the search model at startup |
-| **CI has never run** | Nothing checks a push or pull request | The workflow (`.github/workflows/ci.yml`) runs on pushes to `main` and on pull requests: open a pull request from this branch and fix whatever fails on Linux and Postgres |
+| **CI has never run** | Nothing checks a push or pull request | The workflow (`.github/workflows/ci.yml`) runs on pushes to `main` and on pull requests: the repository's Actions settings may be blocking it; once it runs, fix whatever fails on Linux |
 | **Local MCP programs aren't sandboxed** | An approved program runs with your rights on your computer | Offer Docker as the default way to run registry packages (`docker run -i --rm`, no host mounts unless asked), and warn more strongly for `npx`/`uvx` |
-| **Ollama, Docker deployment and cloud workers** | Tested with fakes; never run together on real infrastructure | `make up-llm`, then `deploy/smoke.py`, then kill a worker mid-run and check the run carries on |
-| **Cloud mode and tools' questions** | With workers, a question pauses the run at once instead of waiting for a live answer | Carry answers to the worker through Redis pub/sub (the same need as live updates across replicas, section 5) |
 | **Atlas as an MCP server** | Other MCP clients can't use Atlas's planning and approvals yet | Expose chat, run status and approvals as MCP tools over stdio and Streamable HTTP, with the same per-person auth |
 | **One stale live test** | `tests/integration/test_aci_live.py` expects one exact plan for a Hacker News request from a live model | Check what the run did (the right tools were called, an answer came back) instead of the exact steps |
 | **Installing it** | It needs Python and a terminal | A packaged desktop build (PyInstaller or Briefcase) with the web app inside and an installer per OS |
+
+## Storage
+
+- [x] Measure the data folder by kind (database: results, runs, audit; library; logs; other files)
+- [x] Hourly clean-up with settings: run details, old chats (opt-in), audit log, MCP logs, sign-in leftovers
+- [x] A limit and a free-disk floor: warn at 80%, clear run details at 90%, pause new requests and indexing when full
+- [ ] Pause a run that's already working when storage fills, instead of letting it finish
+- [ ] A size limit for the file library's index on its own
 
 ## MCP
 
@@ -127,7 +133,7 @@ Answers and failure handling
 - [ ] Narrow plugin API in place of the whole `Container`
 - [ ] Per-organisation model allowlist and cost limits
 
-## 5. Organisation deployment
+## 5. Organisation deployment (parked: cloud mode is archived)
 
 - [x] Shared organisation tools (HTTP tools, by admins)
 - [ ] Shared organisation models and MCP servers
@@ -137,7 +143,6 @@ Answers and failure handling
 - [ ] Metrics and tracing (OpenTelemetry), webhooks
 - [ ] Encryption keys from a secrets manager
 - [ ] Install package (Helm chart or Terraform), with upgrades and migrations
-- [ ] Database connection pooling and Redis pub/sub for live updates
 - [ ] Per-tool and per-model rate limits
 - [ ] Load test, to replace guesses with capacity numbers
 - [ ] Stable versioned API, SDK and developer docs
@@ -148,7 +153,7 @@ Answers and failure handling
 - [x] Code layout: thin routes, one service per area, the executor and the repositories split one file per part, no import going up a layer
 - [ ] Get GitHub CI to run: the workflow has never started (see Where it stands)
 - [ ] Try the approval dialogs in a browser with a real model (see Where it stands)
-- [ ] Test with a real Ollama model and the Docker deployment, including crash recovery with real arq workers
+- [ ] Test with a real Ollama model, including crash recovery
 - [ ] Re-check MCP servers on a schedule, not only on refresh
 - [x] HTTP tools: re-check the address at every request and redirect; answers capped at 5 MB
 - [ ] Save each step as its own record if run snapshots get too big to rewrite
